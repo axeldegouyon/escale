@@ -57,10 +57,18 @@ package "Presentation  (internal/http)   TB1: untrusted input" as P #E3F2FD {
   }
   class Middleware <<Chain of Responsibility>> {
     +RequestID(next)
+    +AccessLog(next)
+    +Recover(next)
+    +SecurityHeaders(next)
+    +LimitBody(next)
     +RateLimit(next)
     +CORS(next)
     +BearerAuth(audience, next)
     +APIKeyAuth(scope, next)
+  }
+  class HealthHandler {
+    +GetHealth()
+    +GetReadiness()
   }
   class AuthHandler
   class ChatHandler {
@@ -418,6 +426,9 @@ package "Infrastructure  (internal/infra)" as I #ECEFF1 {
       writes jobs in the caller's transaction
     }
     class PgUnitOfWork
+    class Migrations <<embedded SQL, advisory lock>> {
+      +Migrate(ctx, pool, files): int
+    }
     class PgNotifyBroker <<LISTEN / NOTIFY>>
   }
   package "LLM providers   TB3: data leaves" as LLM #FFF3E0 {
@@ -477,6 +488,7 @@ Router --> WebAppHandler
 
 ' Presentation
 Router --> Middleware
+Middleware --> HealthHandler
 Middleware --> AuthHandler
 Middleware --> ChatHandler
 Middleware --> TicketHandler

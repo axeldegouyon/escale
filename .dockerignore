@@ -1,0 +1,9 @@
+# Allow-list: the build context holds only what the image build needs, so
+# local secrets (.env), the Git history and the docs never reach it.
+*
+!go.mod
+!go.sum
+!api/
+!cmd/
+!internal/
+!migrations/

@@ -1,0 +1,122 @@
+openapi: 3.1.0
+info:
+  title: Escale API
+  version: 0.1.0
+  summary: Self-hosted, AI-first support engine.
+  description: |
+    The public API of Escale. Every client uses it the same way, Escale's own
+    customer and admin web apps included: there is no private endpoint.
+
+    - Versioned operations live under `/v1`; the probes at the root are for
+      orchestrators and load balancers.
+    - Errors use the RFC 9457 problem details format
+      (`application/problem+json`) and never carry internal details.
+    - Every route the server exposes is documented here: the server code is
+      generated from this file, and CI fails on an undocumented route.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: /
+tags:
+  - name: operations
+    description: Probes for orchestrators and load balancers.
+paths:
+  /healthz:
+    get:
+      operationId: getHealth
+      tags: [operations]
+      summary: Liveness probe
+      description: >-
+        Answers 200 while the process runs. It checks no dependency, so a
+        database outage never makes an orchestrator restart healthy instances.
+      security: []
+      responses:
+        "200":
+          description: The process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProbeStatus"
+        default:
+          $ref: "#/components/responses/Problem"
+  /readyz:
+    get:
+      operationId: getReadiness
+      tags: [operations]
+      summary: Readiness probe
+      description: >-
+        Answers 200 when the instance can serve traffic, which means the
+        database answers, and 503 otherwise, so that a load balancer stops
+        sending it requests.
+      security: []
+      responses:
+        "200":
+          description: The instance is ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProbeStatus"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Problem"
+components:
+  schemas:
+    ProbeStatus:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: ok
+    Problem:
+      type: object
+      description: An error response in the RFC 9457 problem details format.
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          description: Identifies the kind of problem; `about:blank` when the HTTP status says it all.
+          examples: [about:blank]
+        title:
+          type: string
+          description: The standard phrase of the HTTP status, such as "Not Found".
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+          description: The HTTP status code.
+        detail:
+          type: string
+          description: A human-readable explanation of this occurrence. It never contains internal details.
+        errors:
+          type: array
+          description: The invalid fields, when the request broke validation rules.
+          items:
+            $ref: "#/components/schemas/FieldError"
+    FieldError:
+      type: object
+      required: [field, reason]
+      properties:
+        field:
+          type: string
+          description: The name of the invalid field, as the client sent it.
+        reason:
+          type: string
+          description: The rule the value breaks; it never quotes the value.
+  responses:
+    Problem:
+      description: An error, in the problem details format.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unavailable:
+      description: The service cannot handle the request for now; retry later.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"

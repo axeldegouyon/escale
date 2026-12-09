@@ -1,0 +1,51 @@
+# Escale and PostgreSQL (with pgvector) on one server.
+#
+#   cp .env.example .env    # then set the two passwords
+#   docker compose up -d --build
+#
+# Escale listens on 127.0.0.1:8080 only: put a TLS reverse proxy in front of
+# it before opening it to the Internet. PostgreSQL is not published at all.
+name: escale
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg18-trixie
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: postgres
+      # Read once, by deploy/postgres/initdb, to create Escale's role.
+      ESCALE_DB_PASSWORD: ${ESCALE_DB_PASSWORD:?set ESCALE_DB_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./deploy/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=escale", "--dbname=escale"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  escale:
+    build:
+      context: .
+      args:
+        VERSION: ${ESCALE_VERSION:-dev}
+    image: escale:${ESCALE_VERSION:-dev}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ESCALE_DATABASE_URL: postgres://escale:${ESCALE_DB_PASSWORD:?set ESCALE_DB_PASSWORD in .env}@postgres:5432/escale?sslmode=disable
+      ESCALE_LOG_LEVEL: ${ESCALE_LOG_LEVEL:-info}
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  postgres-data:

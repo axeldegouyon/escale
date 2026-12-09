@@ -13,7 +13,8 @@ The conception of Escale: what to build, in what order, and how it is structured
 ## Rendering the diagrams
 
 ```sh
-plantuml -tpng -DPLANTUML_LIMIT_SIZE=16384 -o ../images docs/diagrams/*.puml
+make diagrams
+# or: plantuml -tpng -DPLANTUML_LIMIT_SIZE=16384 -o ../images docs/diagrams/*.puml
 ```
 
 The size limit is needed because the class diagram is larger than PlantUML's default 4096-pixel cap. The renders in `images/` were made with PlantUML 1.2020; a newer version may route a few lines differently, with the same structure and colours. Re-render and commit the PNGs whenever a `.puml` file changes.
@@ -23,3 +24,9 @@ The size limit is needed because the class diagram is larger than PlantUML's def
 - Every route the server exposes is in `api/openapi.yaml`; CI fails on an undocumented route.
 - Escale's own web apps use only `@escale/sdk`, with the same tokens, CORS rules and rate limits as any external client.
 - Every decision stays open to revision during development; record the change here when it happens.
+
+## Changes during development
+
+| Date | Change | Documents |
+| --- | --- | --- |
+| 10 Dec 2026 | Foundation (development step 1). Package layout completed with `internal/config`, `internal/logging`, `internal/architecture` (a test that enforces the layer rules), `internal/testutil/pgtest` and `deploy/postgres`. Class diagram: `HealthHandler`, the request ID, access log, panic recovery, security headers and body limit middleware, and the `Migrations` runner. Feasibility: oapi-codegen v2.9.0 and kin-openapi v0.154.0 checked against the 3.1 spec; pgvector 0.8.7 pinned (1.0.0 to review with US-16); pgvector found to be an untrusted extension, so a superuser creates it at install. No story, rule or decision changed | architecture.md, class-diagram.puml, images/class-diagram.png |

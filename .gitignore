@@ -1,0 +1,42 @@
+# Build outputs
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Local configuration and secrets: only the example is committed
+.env
+.env.*
+!.env.example
+
+# Local Go workspace
+go.work
+go.work.sum
+
+# Front end (web/): dependencies, builds and test reports
+node_modules/
+web/**/dist/
+*.tsbuildinfo
+.vite/
+playwright-report/
+test-results/
+
+# Local data, such as attachments stored on disk
+/data/
+
+# Logs
+*.log
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Claude Code local settings
+.claude/settings.local.json

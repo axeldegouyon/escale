@@ -1,0 +1,8 @@
+# Normalize line endings to LF, so shell scripts run inside Linux containers
+# even when the repository is checked out on Windows.
+* text=auto eol=lf
+
+*.png binary
+
+# Collapse generated code in diffs on GitHub.
+*.gen.go linguist-generated=true

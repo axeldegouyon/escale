@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege: the jobs only read the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Go checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x"
+          check-latest: true
+
+      - name: Verify module checksums
+        run: go mod verify
+
+      - name: Check the generated code matches api/openapi.yaml
+        run: make check-generated
+
+      - name: Vet
+        run: go vet -tags integration ./...
+
+      - name: Lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.16.0
+
+      - name: Unit, integration and architecture tests
+        run: make test-integration
+
+      - name: Vulnerability scan
+        run: make vuln
+
+      - name: Build
+        run: make build
+
+  install:
+    name: Install test (docker compose, under 5 minutes)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Create .env with random passwords
+        run: |
+          {
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+            echo "ESCALE_DB_PASSWORD=$(openssl rand -hex 24)"
+          } > .env
+
+      - name: Start and wait until ready
+        run: |
+          start=$(date +%s)
+          docker compose up -d --build --wait --wait-timeout 300
+          until curl -fsS http://127.0.0.1:8080/readyz; do
+            if [ $(( $(date +%s) - start )) -ge 300 ]; then
+              echo "::error::Escale was not ready within 5 minutes"
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "Ready in $(( $(date +%s) - start )) s"
+
+      - name: Check the liveness probe
+        run: curl -fsS http://127.0.0.1:8080/healthz
+
+      - name: Show the logs
+        if: always()
+        run: docker compose logs
+
+      - name: Stop
+        if: always()
+        run: docker compose down -v
