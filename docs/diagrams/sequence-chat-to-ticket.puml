@@ -1,0 +1,112 @@
+@startuml sequence-chat-to-ticket
+' Critical flow: a Sesamind user chats, the assistant detects an important problem,
+' a ticket is created from the chat, and the reply email is sent when a person answers.
+skinparam shadowing false
+skinparam legendBackgroundColor #FFFFFF
+skinparam legendBorderColor #B0BEC5
+skinparam ArrowColor #546E7A
+skinparam SequenceLifeLineBorderColor #90A4AE
+skinparam SequenceGroupBorderColor #78909C
+skinparam SequenceDividerBackgroundColor #ECEFF1
+skinparam SequenceBoxBorderColor #B0BEC5
+skinparam ParticipantBorderColor #546E7A
+skinparam ActorBorderColor #546E7A
+skinparam NoteBackgroundColor #FFFDE7
+skinparam NoteBorderColor #BDBDBD
+autonumber "<b>0"
+title Escale: chat to ticket to email (critical flow)
+
+actor "Customer\n(Sesamind page or\nEscale web app,\nboth on the JS SDK)" as U #FFF3E0
+participant "Sesamind\nback end" as HB #FFF3E0
+box "Escale" #FAFAFA
+  participant "Middleware" as MW #E3F2FD
+  participant "AuthHandler" as AH #E3F2FD
+  participant "ChatHandler" as CH #E3F2FD
+  participant "TicketHandler" as TH #E3F2FD
+  participant "CustomerIdentity\nService" as CIS #E8F5E9
+  participant "Assistant\nService" as AS #E8F5E9
+  participant "GuardPipeline" as GP #E8F5E9
+  participant "Knowledge\nService" as KS #E8F5E9
+  participant "ModelRouter /\nLLMProvider" as LLM #E8F5E9
+  participant "TicketService" as TS #E8F5E9
+  participant "JobRunner" as JOB #E8F5E9
+  participant "Notification\nService" as NS #E8F5E9
+  database "PostgreSQL" as DB #FFEBEE
+end box
+participant "LLM provider\n(OpenAI, DeepInfra,\nSail Research)" as EXT #FFF3E0
+participant "SMTP" as SMTP #FFF3E0
+
+== Sign-in (TB2) ==
+note over U, MW : Escale's own web apps follow exactly this flow: same SDK, same endpoints,\nsame tokens, same CORS and rate limits. The server serves their files, nothing more.
+U -> HB : open help
+HB -> HB : sign short-lived JWT\n(external ID, email, language)
+HB --> U : host token
+U -> MW : POST /v1/sessions {hostToken}\n(origin on the CORS allow-list)
+MW -> AH : CreateSession
+AH -> CIS : SessionFromHostToken(token)
+CIS -> CIS : verify signature, audience, expiry
+CIS -> DB : upsert Customer (minimal fields)
+CIS --> U : short-lived access token + rotating refresh token,\nthe same for every client (no cookies)
+
+== Question and instant answer (TB1, TB3) ==
+U -> MW : POST /v1/chats/{id}/messages\n(Authorization: Bearer; answer read as a fetch stream)
+MW -> MW : request ID, rate limit, auth, validation
+MW -> CH : PostMessage
+CH -> AS : Answer(chatID, question)
+AS -> GP : CheckInput(question)
+GP --> AS : allowed (injection attempt logged if any)
+AS -> DB : save the customer's message first
+par search
+  AS -> KS : Search(question, language)
+  KS -> DB : full-text + pgvector query
+  DB --> KS : passages with scores
+else problem detection (cheap model, same time)
+  AS -> LLM : For(Task.Detect).Structured(question, ProblemVerdict)
+  LLM -> EXT : classification request
+  EXT --> LLM : {important: true, category: "account access"}
+end
+alt best score below threshold
+  AS --> U : "I can't answer this reliably" + offer to contact support
+else enough sources
+  AS -> LLM : For(Task.Answer).ChatStream(prompt with delimited sources)
+  LLM -> EXT : redacted, metered request,\nResponses API or Chat Completions
+  EXT --> LLM : token stream
+  LLM --> AS : deltas
+  loop each complete sentence
+    AS -> GP : CheckOutput(sentence, context)
+    AS --> U : SSE: sentence, labelled "AI assistant",\nmarked ai_assistant
+  end
+  AS --> U : SSE: sources
+  note right of AS : instant answer: no email (US-17)
+end
+AS -> DB : save the answer, its sources and score
+opt verdict: important problem (US-18)
+  AS --> U : propose a ticket (category prefilled)
+end
+
+== Ticket from chat (US-18) ==
+U -> MW : POST /v1/tickets {fromChat: id, confirm: true}
+MW -> TH : Create
+TH -> TS : CreateFromChat(chatID, summary)
+TS -> DB : WithinTx: save Ticket (OPEN) + transcript link\n+ job "TicketCreated" (outbox), COMMIT
+TS --> U : ticket ESC-1042
+
+== Agent alert, reply and email (US-33, US-34) ==
+JOB -> DB : claim job TicketCreated
+JOB -> NS : OnTicketCreated: alert agents
+... an agent replies in the admin side ...
+TS -> DB : WithinTx: save TicketMessage (AGENT),\nstatus WAITING_FOR_CUSTOMER, job "TicketReplied"
+JOB -> NS : OnTicketReplied
+NS -> DB : enqueue "send reply email", run at +2 min,\none per ticket (dedupe key = ticket ID)
+... 2 minutes later: replies in between are grouped ...
+JOB -> NS : SendGroupedReply(ticketID)
+NS -> SMTP : summary + link in the customer's language,\nno attachment, AI replies marked in a header
+SMTP --> NS : accepted
+NS -> DB : record delivery status
+legend right
+  <back:#FFF3E0><color:#FFF3E0>MMMM</color></back> Outside Escale (host, LLM provider, mail server)
+  <back:#E3F2FD><color:#E3F2FD>MMMM</color></back> Presentation
+  <back:#E8F5E9><color:#E8F5E9>MMMM</color></back> Application
+  <back:#FFEBEE><color:#FFEBEE>MMMM</color></back> Sensitive data store
+endlegend
+@enduml

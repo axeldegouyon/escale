@@ -1,0 +1,25 @@
+# Escale: conception documents
+
+The conception of Escale: what to build, in what order, and how it is structured. These documents are the shared reference during development. When the code has to diverge from them, the matching document is updated in the same change.
+
+| Path | Content | Status (9 Dec 2026) |
+| --- | --- | --- |
+| [backlog.md](backlog.md) | Objective statement (problem, roles, interaction model, success criteria, scope, constraints, data and regulation, decisions) and the 51 user stories with acceptance criteria, security and privacy notes, priority and dependencies | Validated |
+| [architecture.md](architecture.md) | Architecture overview, the rule that Escale's own web apps are ordinary API clients, patterns and their reasons, technical choices, package layout, critical flow, story-to-class traceability, feasibility findings | Validated; feasibility complete, no blocker |
+| [diagrams/class-diagram.puml](diagrams/class-diagram.puml) | UML class diagram: clients, layers, ports, adapters, patterns, trust boundaries | Validated |
+| [diagrams/sequence-chat-to-ticket.puml](diagrams/sequence-chat-to-ticket.puml) | Sequence diagram of the critical flow: sign-in, chat answer, ticket from chat, reply email | Validated |
+| [images/](images/) | PNG renders of both diagrams, and the architecture overview | Generated |
+
+## Rendering the diagrams
+
+```sh
+plantuml -tpng -DPLANTUML_LIMIT_SIZE=16384 -o ../images docs/diagrams/*.puml
+```
+
+The size limit is needed because the class diagram is larger than PlantUML's default 4096-pixel cap. The renders in `images/` were made with PlantUML 1.2020; a newer version may route a few lines differently, with the same structure and colours. Re-render and commit the PNGs whenever a `.puml` file changes.
+
+## Rules kept from the conception
+
+- Every route the server exposes is in `api/openapi.yaml`; CI fails on an undocumented route.
+- Escale's own web apps use only `@escale/sdk`, with the same tokens, CORS rules and rate limits as any external client.
+- Every decision stays open to revision during development; record the change here when it happens.

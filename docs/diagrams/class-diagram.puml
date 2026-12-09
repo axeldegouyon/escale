@@ -1,0 +1,609 @@
+@startuml class-diagram
+' Escale: class diagram (conception, validated 8 Dec 2026; open to revision during development)
+' Architecture: modular monolith, hexagonal (ports and adapters).
+' Reading order, left to right: composition root -> presentation -> application -> domain <- infrastructure.
+' Arrows from application services to domain ports are omitted: each dependency is the type of a field.
+
+left to right direction
+skinparam linetype polyline
+skinparam nodesep 18
+skinparam ranksep 70
+skinparam shadowing false
+skinparam legendBackgroundColor #FFFFFF
+skinparam legendBorderColor #B0BEC5
+skinparam packageStyle rectangle
+skinparam classAttributeIconSize 0
+skinparam defaultFontSize 12
+skinparam packageFontSize 14
+skinparam ArrowColor #546E7A
+skinparam ArrowThickness 1.1
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #546E7A
+  StereotypeFontColor #37474F
+}
+skinparam note {
+  BackgroundColor #FFFDE7
+  BorderColor #BDBDBD
+}
+hide empty members
+
+title Escale: layers, ports, adapters and trust boundaries
+
+' =====================================================================
+package "Clients  (outside the server, all equal)" as CL #FFF3E0 {
+  class CustomerWebApp <<Escale, static files>>
+  class AdminWebApp <<Escale, static files>>
+  class SesamindPages <<host, headless>>
+  class EscaleSDK <<@escale/sdk>> {
+    +bearer tokens, refresh
+    +fetch streams (SSE)
+  }
+  class SesamindBackEnd <<host server, API key>>
+}
+
+' =====================================================================
+package "Composition root  (cmd/escale)" as C #F3E5F5 {
+  class Main <<Dependency Injection>> {
+    +main()
+    -wire(cfg: Config): App
+  }
+}
+
+' =====================================================================
+package "Presentation  (internal/http)   TB1: untrusted input" as P #E3F2FD {
+  class Router {
+    +Handler(): http.Handler
+  }
+  class Middleware <<Chain of Responsibility>> {
+    +RequestID(next)
+    +RateLimit(next)
+    +CORS(next)
+    +BearerAuth(audience, next)
+    +APIKeyAuth(scope, next)
+  }
+  class AuthHandler
+  class ChatHandler {
+    +PostMessage(w, r)
+    +Stream(w, r)
+  }
+  class TicketHandler {
+    +Create(w, r)
+    +List(w, r)
+    +Get(w, r)
+    +Reply(w, r)
+    +Transition(w, r)
+    +Upload(w, r)
+  }
+  class KnowledgeHandler
+  class AnnouncementHandler
+  class AdminHandler
+  class PrivacyHandler
+  class EventStreamHandler <<SSE>>
+  class WebAppHandler <<static files only>> {
+    +ServeCustomerApp(w, r)
+    +ServeAdminApp(w, r)
+  }
+}
+
+' =====================================================================
+package "Application  (internal/app)" as A #E8F5E9 {
+  class IdentityService {
+    -staff: StaffRepository
+    -keys: APIKeyRepository
+    -hasher: PasswordHasher
+    -audit: AuditService
+    +LogIn(email, password): Tokens
+    +Refresh(refreshToken): Tokens
+    +VerifyTOTP(staffID, code): error
+    +CreateAPIKey(scopes): PlainKey
+    +Authorize(actor, permission): error
+  }
+  class CustomerIdentityService {
+    -customers: CustomerRepository
+    -verifier: HostTokenVerifier
+    -jobs: JobQueue
+    +SessionFromHostToken(token): Tokens
+    +StartAnonymous(): Tokens
+    +VerifyEmail(token): Tokens
+    +Refresh(refreshToken): Tokens
+  }
+  class AssistantService <<Facade>> {
+    -retriever: KnowledgeService
+    -router: ModelRouter
+    -guards: GuardPipeline
+    -chats: ChatRepository
+    -tools: HostGateway
+    +Answer(chatID, question): Stream<AnswerChunk>
+    +DetectProblem(question): ProblemVerdict
+    +Rate(messageID, rating)
+  }
+  class GuardPipeline <<Chain of Responsibility>> {
+    -input: InputGuard[]
+    -output: OutputGuard[]
+    +CheckInput(text): GuardResult
+    +CheckOutput(sentence, ctx): GuardResult
+  }
+  class ModelRouter <<Strategy selector>> {
+    -providers: map[Task]LLMProvider
+    +For(task: Task): LLMProvider
+  }
+  class KnowledgeService {
+    -articles: ArticleRepository
+    -index: SearchIndex
+    -jobs: JobQueue
+    +SaveArticle(a): Article
+    +Search(query, lang): Passage[]
+    +Reindex(model)
+  }
+  class TicketService {
+    -tx: UnitOfWork
+    -tickets: TicketRepository
+    -files: AttachmentService
+    -events: EventPublisher
+    -host: HostGateway
+    +Create(cmd: CreateTicket): Ticket
+    +CreateFromChat(chatID, summary): Ticket
+    +Reply(ticketID, author, body, files): Message
+    +Transition(ticketID, to: TicketStatus, actor)
+    +ListForCustomer(customerID, filter): Page
+    +Inbox(filter): Page
+    +AgentView(ticketID, agent): TicketView
+    +Assign(ticketID, agentID, actor)
+    +Merge(sourceID, targetID, actor)
+    +Rate(ticketID, rating)
+  }
+  class AttachmentService {
+    -storage: FileStorage
+    -scanner: MalwareScanner
+    +Store(owner, upload): Attachment
+    +SignedURL(attachmentID, actor): URL
+  }
+  class AnnouncementService {
+    -announcements: AnnouncementRepository
+    -events: EventPublisher
+    +Publish(a): Announcement
+    +AddUpdate(id, update)
+    +Subscribe(email, lang)
+  }
+  class SettingsService {
+    -settings: SettingsRepository
+    -secrets: SecretBox
+    -dns: DNSResolver
+    -audit: AuditService
+    +SaveProvider(task, cfg): error
+    +TestProvider(cfg): CapabilityReport
+    +CheckEmailDomain(domain): DNSReport
+  }
+  class ReportService {
+    -tickets: TicketRepository
+    -chats: ChatRepository
+    +SelfServiceShare(period): float
+    +ResponseTimes(period): Stats
+    +UnansweredQuestions(period): QuestionGroup[]
+  }
+  class AuditService {
+    -log: AuditLog
+    +Record(actor, action, target, diff)
+  }
+  class PrivacyService {
+    -customers: CustomerRepository
+    -tickets: TicketRepository
+    -chats: ChatRepository
+    -storage: FileStorage
+    -audit: AuditService
+    +Export(customerID): Archive
+    +Erase(customerID)
+  }
+  class JobRunner <<Command invoker>> {
+    -queue: JobQueue
+    -handlers: map[JobType]JobHandler
+    +Run(ctx)
+  }
+  interface JobHandler <<Command>> {
+    +Handle(ctx, job: Job): error
+  }
+  class NotificationService <<Observer>> {
+    -email: EmailSender
+    -templates: TemplateRenderer
+    -jobs: JobQueue
+    +OnTicketCreated(e)
+    +OnTicketReplied(e)
+    +SendGroupedReply(ticketID)
+  }
+  class WebhookService <<Observer>> {
+    -endpoints: WebhookRepository
+    -host: HostGateway
+    +OnDomainEvent(e)
+  }
+  class InboundEmailService {
+    -mailbox: MailboxReader
+    -tickets: TicketService
+    +Poll(ctx)
+  }
+  class SLAService {
+    -tickets: TicketRepository
+    +CheckDeadlines(now)
+  }
+  class RetentionService {
+    -tickets: TicketRepository
+    -chats: ChatRepository
+    -storage: FileStorage
+    -clock: Clock
+    +PurgeExpired()
+  }
+  class LiveUpdateService {
+    -broker: RealtimeBroker
+    -tickets: TicketRepository
+    -chats: ChatRepository
+    +Subscribe(actor, channel): Stream
+  }
+}
+
+' =====================================================================
+package "Domain  (internal/domain)" as D #FFF8E1 {
+  package "Model" as DM #FFFDF4 {
+    class Customer {
+      -id: CustomerID
+      -externalID: string
+      -email: Email
+      -language: Language
+      -verified: bool
+    }
+    class StaffUser {
+      -id: StaffID
+      -email: Email
+      -passwordHash: PasswordHash
+      -role: Role
+      -totpSecret: Encrypted
+    }
+    enum Role {
+      ADMIN
+      AGENT
+    }
+    class Chat {
+      -id: ChatID
+      -customerID: CustomerID
+      -expiresAt: Time
+      +Append(m: ChatMessage)
+    }
+    class ChatMessage {
+      -role: user | assistant
+      -body: string
+      -sources: SourceRef[]
+      -score: float
+    }
+    class Ticket <<Aggregate root>> {
+      -number: string
+      -customerID: CustomerID
+      -category: Category
+      -status: TicketStatus
+      -assigneeID: StaffID
+      -sourceChatID: ChatID
+      +Reply(author, body, files): TicketReplied
+      +Assign(agentID)
+      +TransitionTo(s, actor): TicketStatusChanged
+    }
+    class TicketMessage {
+      -author: AuthorKind
+      -body: string
+      -internal: bool
+      -attachmentIDs: AttachmentID[]
+    }
+    enum AuthorKind {
+      CUSTOMER
+      AGENT
+      AI_ASSISTANT
+    }
+    class TicketStatus <<State>> {
+      OPEN
+      WAITING_FOR_CUSTOMER
+      SOLVED
+      CLOSED
+      +CanMoveTo(next, actor, now): bool
+    }
+    class Attachment {
+      -mediaType: string
+      -size: int64
+      -storageKey: string
+      -scanned: bool
+    }
+    class Article {
+      -translations: map[Language]ArticleText
+      -published: bool
+    }
+    class Announcement {
+      -kind: incident | news
+      -status: Investigating | Monitoring | Resolved
+      -updates: AnnouncementUpdate[]
+    }
+    class APIKey {
+      -prefix: string
+      -hash: KeyHash
+      -scopes: Scope[]
+    }
+    class Rating {
+      -helpful: bool
+      -comment: string
+    }
+    class Subscription {
+      -email: Email
+      -confirmedAt: Time
+    }
+    interface DomainEvent {
+      +Name(): string
+      +OccurredAt(): Time
+    }
+    class TicketCreated
+    class TicketReplied
+    class TicketStatusChanged
+  }
+
+  package "Ports (interfaces owned by the domain)" as DP #FFFDF4 {
+    interface TicketRepository <<Repository>> {
+      +Save(ctx, t)
+      +ByID(ctx, id): Ticket
+      +ListForCustomer(ctx, id, f): Page
+    }
+    interface OtherRepositories <<Repository>> {
+      Chat, Customer, Staff, APIKey,
+      Article, Announcement, Settings,
+      Webhook, Audit, Usage, Session
+    }
+    interface SearchIndex {
+      +Upsert(ctx, chunks, model)
+      +Query(ctx, text, vector, lang, k): Passage[]
+    }
+    interface JobQueue {
+      +Enqueue(ctx, job, runAt, dedupeKey)
+      +Claim(ctx): Job
+    }
+    interface EventPublisher {
+      +Publish(ctx, events)
+    }
+    interface UnitOfWork <<Unit of Work>> {
+      +WithinTx(ctx, fn): error
+    }
+    interface RealtimeBroker {
+      +Notify(channel, payload)
+      +Subscribe(channel): Stream
+    }
+    interface LLMProvider <<Strategy>> {
+      +ChatStream(ctx, req): Stream<Delta>
+      +Structured(ctx, req, schema): JSON
+      +Embed(ctx, texts): Vector[]
+      +Capabilities(): Capabilities
+    }
+    interface HostGateway {
+      +CallTool(ctx, tool, extID, input): JSON
+      +FetchContext(ctx, extID): JSON
+      +PostEvent(ctx, url, payload): error
+    }
+    interface HostTokenVerifier {
+      +Verify(token): HostClaims
+    }
+    interface FileStorage {
+      +Put / Get / Delete
+    }
+    interface MalwareScanner {
+      +Scan(ctx, r): Verdict
+    }
+    interface EmailSender {
+      +Send(ctx, msg): DeliveryID
+    }
+    interface MailboxReader {
+      +Fetch(ctx): InboundEmail[]
+    }
+    interface DNSResolver {
+      +TXT(ctx, name): string[]
+    }
+    interface SecretBox {
+      +Seal(plain) / Open(enc)
+    }
+    interface PasswordHasher
+    interface Clock {
+      +Now(): Time
+    }
+  }
+}
+
+' =====================================================================
+package "Infrastructure  (internal/infra)" as I #ECEFF1 {
+  package "PostgreSQL   sensitive data" as PG #FFEBEE {
+    class PgTicketRepository
+    class PgRepositories <<one per repository port>>
+    class PgSearchIndex <<full-text + pgvector>>
+    class PgJobQueue <<SKIP LOCKED>>
+    class PgOutboxPublisher <<Transactional Outbox>> {
+      writes jobs in the caller's transaction
+    }
+    class PgUnitOfWork
+    class PgNotifyBroker <<LISTEN / NOTIFY>>
+  }
+  package "LLM providers   TB3: data leaves" as LLM #FFF3E0 {
+    class OpenAICompatibleProvider <<Adapter>> {
+      -baseURL: URL
+      -apiKey: Secret
+      -model: string
+      -apiStyle: Responses | ChatCompletions
+    }
+    class AnthropicProvider <<Adapter>>
+    class FallbackProvider <<Decorator>> {
+      -primary: LLMProvider
+      -secondary: LLMProvider
+    }
+    class RedactingProvider <<Decorator>> {
+      -inner: LLMProvider
+    }
+    class MeteringProvider <<Decorator>> {
+      -inner: LLMProvider
+      -usage: UsageRepository
+      tokens, cost, budget cap
+    }
+  }
+  package "Host (Sesamind)   TB2 / TB4" as H #FFF3E0 {
+    class HTTPHostGateway <<Adapter>>
+    class JWTHostTokenVerifier
+  }
+  package "Files   sensitive data" as F #FFEBEE {
+    class LocalFileStorage
+    class S3FileStorage
+    class EncryptingFileStorage <<Decorator>>
+    class ClamAVScanner
+  }
+  package "Email   TB5 inbound" as E #ECEFF1 {
+    class SMTPEmailSender <<Adapter>>
+    class IMAPMailboxReader <<Adapter>>
+    class NetDNSResolver
+  }
+  package "Security and time" as S #ECEFF1 {
+    class AESGCMSecretBox
+    class Argon2idHasher
+    class SystemClock
+  }
+}
+
+' =====================================================================
+' Clients -> server: every client goes through the same public API
+CustomerWebApp --> EscaleSDK
+AdminWebApp --> EscaleSDK
+SesamindPages --> EscaleSDK
+EscaleSDK --> Router
+SesamindBackEnd --> Router
+
+' Composition root -> presentation
+Main --> Router
+Router --> WebAppHandler
+
+' Presentation
+Router --> Middleware
+Middleware --> AuthHandler
+Middleware --> ChatHandler
+Middleware --> TicketHandler
+Middleware --> KnowledgeHandler
+Middleware --> AnnouncementHandler
+Middleware --> AdminHandler
+Middleware --> PrivacyHandler
+Middleware --> EventStreamHandler
+
+' Presentation -> application
+AuthHandler --> IdentityService
+AuthHandler --> CustomerIdentityService
+ChatHandler --> AssistantService
+ChatHandler --> TicketService
+TicketHandler --> TicketService
+TicketHandler --> AttachmentService
+KnowledgeHandler --> KnowledgeService
+AnnouncementHandler --> AnnouncementService
+AdminHandler --> SettingsService
+AdminHandler --> ReportService
+PrivacyHandler --> PrivacyService
+
+' Application, internal
+AssistantService --> KnowledgeService
+AssistantService --> GuardPipeline
+AssistantService --> ModelRouter
+TicketService --> AttachmentService
+SettingsService --> AuditService
+JobRunner o-- JobHandler
+JobHandler <|.. NotificationService
+JobHandler <|.. WebhookService
+JobHandler <|.. InboundEmailService
+JobHandler <|.. SLAService
+JobHandler <|.. RetentionService
+
+' Application -> domain (representative; other dependencies are field types)
+ModelRouter o-- LLMProvider
+TicketService ..> Ticket
+EventStreamHandler --> LiveUpdateService
+
+' Layout only: real dependencies (field types) drawn as invisible links so that
+' the domain sits right of the application and the infrastructure right of the domain.
+TicketService -[hidden]-> TicketRepository
+TicketService -[hidden]-> Ticket
+TicketService -[hidden]-> EventPublisher
+TicketService -[hidden]-> UnitOfWork
+LiveUpdateService -[hidden]-> RealtimeBroker
+KnowledgeService -[hidden]-> SearchIndex
+KnowledgeService -[hidden]-> JobQueue
+KnowledgeService -[hidden]-> Article
+AssistantService -[hidden]-> Chat
+AssistantService -[hidden]-> HostGateway
+CustomerIdentityService -[hidden]-> Customer
+CustomerIdentityService -[hidden]-> HostTokenVerifier
+IdentityService -[hidden]-> StaffUser
+IdentityService -[hidden]-> PasswordHasher
+IdentityService -[hidden]-> APIKey
+AttachmentService -[hidden]-> FileStorage
+AttachmentService -[hidden]-> MalwareScanner
+NotificationService -[hidden]-> EmailSender
+InboundEmailService -[hidden]-> MailboxReader
+SettingsService -[hidden]-> SecretBox
+SettingsService -[hidden]-> DNSResolver
+SettingsService -[hidden]-> OtherRepositories
+AnnouncementService -[hidden]-> Announcement
+AnnouncementService -[hidden]-> Subscription
+ReportService -[hidden]-> Rating
+RetentionService -[hidden]-> Clock
+
+' Domain model
+Ticket *-- TicketMessage
+Ticket *-- TicketStatus
+TicketMessage --> AuthorKind
+TicketMessage ..> Attachment
+Chat *-- ChatMessage
+StaffUser --> Role
+Ticket ..> DomainEvent
+DomainEvent <|.. TicketCreated
+DomainEvent <|.. TicketReplied
+DomainEvent <|.. TicketStatusChanged
+
+' Infrastructure implements ports (adapters sit right of the ports they implement)
+TicketRepository <|........ PgTicketRepository
+OtherRepositories <|........ PgRepositories
+SearchIndex <|........ PgSearchIndex
+JobQueue <|........ PgJobQueue
+EventPublisher <|........ PgOutboxPublisher
+UnitOfWork <|........ PgUnitOfWork
+RealtimeBroker <|........ PgNotifyBroker
+LLMProvider <|........ OpenAICompatibleProvider
+LLMProvider <|........ AnthropicProvider
+LLMProvider <|........ FallbackProvider
+LLMProvider <|........ RedactingProvider
+LLMProvider <|........ MeteringProvider
+HostGateway <|........ HTTPHostGateway
+HostTokenVerifier <|........ JWTHostTokenVerifier
+FileStorage <|........ LocalFileStorage
+FileStorage <|........ S3FileStorage
+FileStorage <|........ EncryptingFileStorage
+MalwareScanner <|........ ClamAVScanner
+EmailSender <|........ SMTPEmailSender
+MailboxReader <|........ IMAPMailboxReader
+DNSResolver <|........ NetDNSResolver
+SecretBox <|........ AESGCMSecretBox
+PasswordHasher <|........ Argon2idHasher
+Clock <|........ SystemClock
+
+legend right
+  <b>Reading the diagram</b>
+  <back:#F3E5F5><color:#F3E5F5>MMMM</color></back> Composition root: the only place that knows concrete adapters
+  <back:#E3F2FD><color:#E3F2FD>MMMM</color></back> Presentation: HTTP, SSE, middleware
+  <back:#E8F5E9><color:#E8F5E9>MMMM</color></back> Application: use cases; depend on ports through field types
+  <back:#FFF8E1><color:#FFF8E1>MMMM</color></back> Domain: rules and ports; depends on nothing outside
+  <back:#ECEFF1><color:#ECEFF1>MMMM</color></back> Infrastructure: adapters implementing the ports
+  <back:#FFEBEE><color:#FFEBEE>MMMM</color></back> Stores sensitive data (personal data, CVs, encrypted secrets)
+  <back:#FFF3E0><color:#FFF3E0>MMMM</color></back> Outside the server, or data crossing a trust boundary
+  ----
+  <b>Trust boundaries</b>
+  TB1  Internet to HTTP API: validation, authentication, rate limits, CSP
+  TB2  Host back end to API: scoped API keys, signed host tokens
+  TB3  Escale to LLM providers: redaction, minimal context, data-processing agreement
+  TB4  Escale to host tools and context: responses treated as untrusted data
+  TB5  Inbound email: SPF and DKIM checked, attachments scanned
+  Live updates: a subscription is authorized against the ticket or chat owner
+  Every client, Escale's own web apps included: public /v1 API through @escale/sdk,
+  bearer tokens (no cookies), CORS allow-list, same rate limits; no private endpoint
+  ----
+  AI-written messages are marked in machine-readable form (AI Act, Art. 50)
+endlegend
+@enduml
