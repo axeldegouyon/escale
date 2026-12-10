@@ -1,4 +1,4 @@
-// Package http is Escale's presentation layer: the router, the middleware
+// Package rest is Escale's presentation layer: the router, the middleware
 // chain, the handlers of the operations generated from api/openapi.yaml, and
 // the problem details (RFC 9457) answered on every error.
 //
@@ -10,4 +10,4 @@
 // To add an operation, describe it in api/openapi.yaml, run `make generate`,
 // then implement the generated method on the module's handler, which is
 // embedded in API.
-package http
+package rest

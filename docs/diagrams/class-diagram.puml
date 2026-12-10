@@ -51,7 +51,7 @@ package "Composition root  (cmd/escale)" as C #F3E5F5 {
 }
 
 ' =====================================================================
-package "Presentation  (internal/http)   TB1: untrusted input" as P #E3F2FD {
+package "Presentation  (internal/rest)   TB1: untrusted input" as P #E3F2FD {
   class Router {
     +Handler(): http.Handler
   }

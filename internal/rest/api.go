@@ -1,4 +1,4 @@
-package http
+package rest
 
 // API implements every operation of the contract. Each embedded handler
 // covers one module, so a new module adds a field instead of growing one type.

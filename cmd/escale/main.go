@@ -23,9 +23,9 @@ import (
 	"time"
 
 	"github.com/axeldegouyon/escale/internal/config"
-	escalehttp "github.com/axeldegouyon/escale/internal/http"
 	"github.com/axeldegouyon/escale/internal/infra/postgres"
 	"github.com/axeldegouyon/escale/internal/logging"
+	"github.com/axeldegouyon/escale/internal/rest"
 	"github.com/axeldegouyon/escale/migrations"
 )
 
@@ -80,11 +80,11 @@ func run(ctx context.Context, getenv func(string) string, logOutput io.Writer) e
 	}
 	logger.Info("database ready", "migrations_applied", applied)
 
-	router := escalehttp.NewRouter(escalehttp.Dependencies{
+	router := rest.NewRouter(rest.Dependencies{
 		Logger:   logger,
 		Database: pool,
 	})
-	return serve(ctx, escalehttp.NewServer(cfg.HTTPAddr, router, logger), logger)
+	return serve(ctx, rest.NewServer(cfg.HTTPAddr, router, logger), logger)
 }
 
 // serve listens on server.Addr and serves until ctx is canceled, then gives

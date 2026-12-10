@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/oapi-codegen/oapi-codegen/HEAD/configuration-schema.json
 # Generates the server interface and the models of the HTTP layer from the
 # API contract. Run `make generate` after editing api/openapi.yaml.
-package: http
+package: rest
 output: openapi.gen.go
 generate:
   models: true

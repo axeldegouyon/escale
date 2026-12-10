@@ -2,10 +2,8 @@
 
 **A self-hosted, AI-first support engine.** Escale answers most customer questions instantly through an AI assistant grounded in your knowledge base, turns real problems into tracked tickets, and publishes incident and news announcements, for one application per installation.
 
-[![CI](https://github.com/axeldegouyon/escale/actions/workflows/ci.yml/badge.svg)](https://github.com/axeldegouyon/escale/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Go version](https://img.shields.io/github/go-mod/go-version/axeldegouyon/escale)](go.mod)
-![Status: early development](https://img.shields.io/badge/status-early%20development-orange)
 
 > [!IMPORTANT]
 > Escale is in early development and not ready for production. The platform foundation is in place: one binary, configuration, structured logging, health probes, database migrations, the API contract and the container setup. The features below are being built story by story, in the order of the [backlog](docs/backlog.md).
@@ -81,14 +79,6 @@ The API contract is [`api/openapi.yaml`](api/openapi.yaml) (OpenAPI 3.1). The se
 - Each response carries an `X-Request-ID` header, also written in the logs.
 - `GET /healthz` answers 200 while the process runs; `GET /readyz` answers 503 when the database is unreachable.
 
-## Architecture
-
-Escale is a modular monolith built on a hexagonal (ports and adapters) architecture: one Go binary whose business rules know nothing about PostgreSQL, email, LLM providers or the host application. The instances are stateless, so scaling means adding instances behind a load balancer, with PostgreSQL as the only required store.
-
-![Architecture at a glance: layers, ports, adapters and trust boundaries](docs/images/architecture-overview.png)
-
-The design documents live in [`docs/`](docs/README.md): the [objective and backlog](docs/backlog.md), the [architecture and feasibility study](docs/architecture.md), and the UML diagrams.
-
 ## Development
 
 ### Prerequisites
@@ -122,7 +112,7 @@ migrations/            SQL migrations, embedded in the binary
 internal/
   domain/              business rules and ports (interfaces); standard library only
   app/                 application services, one sub-package per module
-  http/                router, middleware, handlers, problem details
+  rest/                router, middleware, handlers, problem details
   infra/postgres/      PostgreSQL adapter: pool, migrations, unit of work, repositories
   config/              configuration from the environment
   logging/             structured JSON logs and request IDs
@@ -131,18 +121,6 @@ internal/
 deploy/postgres/       database initialization for Docker Compose
 docs/                  objective, backlog, architecture and diagrams
 ```
-
-### Conventions
-
-- **Spec first.** A new operation starts in `api/openapi.yaml`; `make generate` then adds its method to the handler interface, and the compiler points at what is missing.
-- **Layers.** The domain depends on nothing outside the standard library; the application depends on the domain; adapters implement the domain's ports; only `cmd/escale` knows the concrete adapters. `internal/architecture` fails the build on a forbidden import.
-- **Migrations.** One new file per change, named `<version>_<description>.sql`; a merged migration is never edited. See [`migrations/migrations.go`](migrations/migrations.go) for the rules.
-- **English everywhere**: code, comments, docs, logs and commit messages. Every function has a doc comment.
-- **Security.** Validate input on the server, use parameterized queries only, keep secrets out of code and logs. Personal data never reaches the logs.
-
-## Roadmap
-
-Work follows the ordered [backlog](docs/backlog.md) of 51 user stories, one at a time: the platform first, then the API and SDK that headless integrations need, then the native web apps.
 
 ## Contributing
 

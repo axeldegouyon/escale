@@ -37,7 +37,7 @@ type rule struct {
 var rules = []rule{
 	{layer: "internal/domain", stdlibOnly: true, forbidden: []string{"net/http", "database/sql"}},
 	{layer: "internal/app", mayImport: []string{"internal/domain"}, forbidden: []string{"net/http", "database/sql", "github.com/jackc/pgx"}},
-	{layer: "internal/http", mayImport: []string{"internal/domain", "internal/app", "internal/logging"}, forbidden: []string{"database/sql", "github.com/jackc/pgx"}},
+	{layer: "internal/rest", mayImport: []string{"internal/domain", "internal/app", "internal/logging"}, forbidden: []string{"database/sql", "github.com/jackc/pgx"}},
 	{layer: "internal/infra", mayImport: []string{"internal/domain", "internal/logging"}},
 	{layer: "internal/config", stdlibOnly: true},
 	{layer: "internal/logging", stdlibOnly: true},
@@ -101,7 +101,7 @@ func violations(r rule, imports []string, isTest bool) []string {
 // cannot make the layer test pass vacuously.
 func TestViolationsCatchesBrokenRules(t *testing.T) {
 	domainRule, _ := ruleFor("internal/domain/tickets")
-	httpRule, _ := ruleFor("internal/http")
+	restRule, _ := ruleFor("internal/rest")
 	infraRule, _ := ruleFor("internal/infra/postgres")
 
 	tests := []struct {
@@ -115,8 +115,8 @@ func TestViolationsCatchesBrokenRules(t *testing.T) {
 		{"domain on a driver", domainRule, []string{"github.com/jackc/pgx/v5"}, false, true},
 		{"domain on HTTP", domainRule, []string{"net/http"}, false, true},
 		{"domain on an adapter", domainRule, []string{module + "/internal/infra/postgres"}, false, true},
-		{"HTTP on the domain", httpRule, []string{module + "/internal/domain"}, false, false},
-		{"HTTP on an adapter", httpRule, []string{module + "/internal/infra/postgres"}, false, true},
+		{"REST on the domain", restRule, []string{module + "/internal/domain"}, false, false},
+		{"REST on an adapter", restRule, []string{module + "/internal/infra/postgres"}, false, true},
 		{"adapter on the application", infraRule, []string{module + "/internal/app/tickets"}, false, true},
 		{"adapter test on the test helpers", infraRule, []string{module + "/internal/testutil/pgtest", module + "/migrations"}, true, false},
 		{"adapter code on the test helpers", infraRule, []string{module + "/internal/testutil/pgtest"}, false, true},
@@ -177,7 +177,7 @@ func TestLayersRespectTheArchitecture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("walk the module: %v", err)
 	}
-	for _, layer := range []string{"internal/domain", "internal/http", "internal/infra", "internal/config", "internal/logging"} {
+	for _, layer := range []string{"internal/domain", "internal/rest", "internal/infra", "internal/config", "internal/logging"} {
 		if checked[layer] == 0 {
 			t.Errorf("no file checked in %s: the walk is broken", layer)
 		}

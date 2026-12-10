@@ -1,4 +1,4 @@
-package http
+package rest
 
 // The generator version is pinned here; `go run` checks the module against
 // the Go checksum database before running it.
