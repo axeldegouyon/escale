@@ -429,6 +429,9 @@ package "Infrastructure  (internal/infra)" as I #ECEFF1 {
     class Migrations <<embedded SQL, advisory lock>> {
       +Migrate(ctx, pool, files): int
     }
+    class SecretReencryption <<at startup, *_encrypted columns>> {
+      +ReencryptSecrets(ctx, pool, box): int
+    }
     class PgNotifyBroker <<LISTEN / NOTIFY>>
   }
   package "LLM providers   TB3: data leaves" as LLM #FFF3E0 {
@@ -468,7 +471,11 @@ package "Infrastructure  (internal/infra)" as I #ECEFF1 {
     class NetDNSResolver
   }
   package "Security and time" as S #ECEFF1 {
-    class AESGCMSecretBox
+    class AESGCMSecretBox <<HKDF-derived keys>> {
+      -current: Key
+      -previous: Key[]
+      +Reseal(enc): Encrypted
+    }
     class Argon2idHasher
     class SystemClock
   }

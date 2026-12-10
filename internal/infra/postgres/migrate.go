@@ -18,9 +18,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// migrationLockKey identifies the advisory lock held while migrating. Any
-// constant works as long as nothing else uses it; this one spells "escale".
-const migrationLockKey int64 = 0x657363616c65
+// startupLockKey identifies the advisory lock an instance holds while it
+// migrates the schema or re-encrypts the stored secrets at startup, so that
+// instances starting together take turns. Any constant works as long as
+// nothing else uses it; this one spells "escale".
+const startupLockKey int64 = 0x657363616c65
 
 // createMigrationsTable creates the table that records applied migrations.
 const createMigrationsTable = `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -64,7 +66,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS, logger *slog.L
 	// Rolls back on every early return; it has no effect after Commit.
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", migrationLockKey); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", startupLockKey); err != nil {
 		return 0, fmt.Errorf("take the migration lock: %w", err)
 	}
 	if _, err := tx.Exec(ctx, createMigrationsTable); err != nil {

@@ -50,7 +50,8 @@ Few dependencies, each well maintained; step 4 checks each one before code start
 | Background jobs | PostgreSQL table claimed with `FOR UPDATE SKIP LOCKED`; it is also the transactional outbox (jobs written in the caller's transaction) | Survives restarts; no extra service |
 | LLM access | Official `openai-go` SDK with a configurable base URL (OpenAI, DeepInfra, Sail Research, local), using the Responses API or Chat Completions per provider; `anthropic-sdk-go` | Official clients; one adapter covers OpenAI-compatible providers |
 | Email | SMTP to any provider | No vendor lock-in |
-| Crypto | Argon2id (`golang.org/x/crypto`); AES-256-GCM from the standard library | Proven primitives only |
+| Crypto | Argon2id (`golang.org/x/crypto`); AES-256-GCM with keys derived by HKDF-SHA256, from the standard library | Proven primitives only |
+| Stored secrets | Sealed by the `SecretBox` with a master key from the environment, each in a `bytea` column of its own named `*_encrypted`; the sealed value names its key, and after a key rotation the startup re-encrypts these columns, found by their name | Only ciphertext in the database and its backups (US-02); rotation needs no tool beyond a restart |
 | Front end | TypeScript, Preact and Vite; translations in JSON; shared component library for the customer and admin apps | Small bundle (React-style API in about 4 KB), familiar to contributors and AI agents |
 | Tests | Go `testing` with Testcontainers for PostgreSQL; Playwright for the web apps | Real database in tests; end-to-end checks of key flows |
 | Container | Multi-stage build to a distroless static image run as a non-root user; Docker Compose with PostgreSQL and pgvector | Small attack surface (an image of about 14 MB); one command to install |
@@ -66,7 +67,8 @@ escale/
     rest/              handlers, middleware, SSE
     infra/postgres/    repositories, queue, outbox, search, notify
     infra/llm/         OpenAI-compatible and Anthropic adapters, decorators
-    infra/email/  infra/files/  infra/host/  infra/crypto/
+    infra/aesgcm/      SecretBox: AES-256-GCM encryption of stored secrets
+    infra/email/  infra/files/  infra/host/  infra/argon2id/
     config/            configuration from the environment, validated at boot
     logging/           structured JSON logs, request IDs
     architecture/      test that enforces the layer rules on every import
@@ -108,8 +110,8 @@ Every story maps to the classes that implement it, and every class serves at lea
 
 | Module | Main classes | Stories |
 | --- | --- | --- |
-| Platform | `Main`, `Config`, `Router`, `Middleware`, `HealthHandler`, PostgreSQL repositories and `Migrations`, `UnitOfWork`, `PgUnitOfWork`, `PgJobQueue`, `JobRunner` | US-01 to US-07, US-51 |
-| Identity | `IdentityService`, `CustomerIdentityService`, `AuthHandler`, `StaffUser`, `Role`, `APIKey`, `Customer`, `Argon2idHasher`, `JWTHostTokenVerifier`, `AESGCMSecretBox` | US-08 to US-12 |
+| Platform | `Main`, `Config`, `Router`, `Middleware`, `HealthHandler`, PostgreSQL repositories and `Migrations`, `UnitOfWork`, `PgUnitOfWork`, `SecretBox`, `AESGCMSecretBox`, `SecretReencryption`, `PgJobQueue`, `JobRunner` | US-01 to US-07, US-51 |
+| Identity | `IdentityService`, `CustomerIdentityService`, `AuthHandler`, `StaffUser`, `Role`, `APIKey`, `Customer`, `Argon2idHasher`, `JWTHostTokenVerifier` | US-08 to US-12 |
 | LLM access | `ModelRouter`, `LLMProvider`, `OpenAICompatibleProvider`, `AnthropicProvider`, `FallbackProvider`, `RedactingProvider`, MeteringProvider | US-07, US-13, US-14 |
 | Knowledge | `KnowledgeService`, `KnowledgeHandler`, `Article`, `SearchIndex`, `PgSearchIndex` | US-15, US-16 |
 | Assistant and chat | `AssistantService`, `GuardPipeline`, `ChatHandler`, `Chat`, `ChatMessage`, `HostGateway`, `HTTPHostGateway` | US-17 to US-22 |

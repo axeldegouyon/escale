@@ -10,6 +10,10 @@
 //     migrations run in one transaction.
 //   - Keep each change compatible with the previous release while instances
 //     are upgraded one by one: add first, remove in a later release.
+//   - Store each secret, sealed by the SecretBox, in a bytea column of its
+//     own whose name ends with _encrypted, such as api_key_encrypted: after
+//     a master key rotation, Escale finds the columns to re-encrypt by that
+//     name alone. Never put a secret in a text or JSON column.
 package migrations
 
 import "embed"

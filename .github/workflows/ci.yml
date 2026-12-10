@@ -60,11 +60,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Create .env with random passwords
+      - name: Create .env with random passwords and master key
         run: |
           {
             echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
             echo "ESCALE_DB_PASSWORD=$(openssl rand -hex 24)"
+            echo "ESCALE_MASTER_KEY=$(openssl rand -hex 32)"
           } > .env
 
       - name: Start and wait until ready

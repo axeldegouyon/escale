@@ -6,6 +6,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,10 +18,15 @@ import (
 
 // Names of the environment variables read by Load.
 const (
-	EnvDatabaseURL = "ESCALE_DATABASE_URL"
-	EnvHTTPAddr    = "ESCALE_HTTP_ADDR"
-	EnvLogLevel    = "ESCALE_LOG_LEVEL"
+	EnvDatabaseURL        = "ESCALE_DATABASE_URL"
+	EnvHTTPAddr           = "ESCALE_HTTP_ADDR"
+	EnvLogLevel           = "ESCALE_LOG_LEVEL"
+	EnvMasterKey          = "ESCALE_MASTER_KEY"
+	EnvPreviousMasterKeys = "ESCALE_PREVIOUS_MASTER_KEYS"
 )
+
+// masterKeySize is the length of a master key in bytes (AES-256).
+const masterKeySize = 32
 
 // Defaults applied when an optional variable is unset or empty.
 const (
@@ -30,6 +36,9 @@ const (
 
 // databaseURLFormat describes the expected form of EnvDatabaseURL in errors.
 const databaseURLFormat = "such as postgres://USER:PASSWORD@HOST:5432/DATABASE" //nolint:gosec // G101: a format example with placeholders, not a credential
+
+// masterKeyFormat describes the expected form of a master key in errors.
+const masterKeyFormat = "64 hexadecimal characters (32 bytes), such as the output of openssl rand -hex 32"
 
 // logLevels is the allow-list of values accepted for EnvLogLevel.
 var logLevels = map[string]slog.Level{
@@ -47,6 +56,13 @@ type Config struct {
 	HTTPAddr string
 	// LogLevel is the minimum level written to the logs.
 	LogLevel slog.Level
+	// MasterKey encrypts the secrets Escale stores, such as LLM provider keys.
+	// It holds the 32 raw bytes of the key.
+	MasterKey Secret
+	// PreviousMasterKeys are the keys MasterKey replaced in a rotation, in raw
+	// bytes. They only decrypt the secrets sealed before the rotation, until
+	// Escale re-encrypts them at startup; nothing is encrypted with them.
+	PreviousMasterKeys []Secret
 }
 
 // VariableError reports one missing or invalid environment variable.
@@ -99,6 +115,23 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 
+	if raw := strings.TrimSpace(getenv(EnvMasterKey)); raw == "" {
+		problems = append(problems, &VariableError{Name: EnvMasterKey, Reason: "is required: set it to " + masterKeyFormat})
+	} else if key, ok := parseMasterKey(raw); !ok {
+		problems = append(problems, &VariableError{Name: EnvMasterKey, Reason: "must be " + masterKeyFormat})
+	} else {
+		cfg.MasterKey = key
+	}
+
+	if raw := strings.TrimSpace(getenv(EnvPreviousMasterKeys)); raw != "" {
+		keys, err := parsePreviousMasterKeys(raw, cfg.MasterKey)
+		if err != nil {
+			problems = append(problems, &VariableError{Name: EnvPreviousMasterKeys, Reason: err.Error()})
+		} else {
+			cfg.PreviousMasterKeys = keys
+		}
+	}
+
 	if len(problems) > 0 {
 		return Config{}, fmt.Errorf("invalid configuration: %w", errors.Join(problems...))
 	}
@@ -129,4 +162,50 @@ func validateListenAddr(addr string) error {
 		return errors.New("must end with a port number between 0 and 65535")
 	}
 	return nil
+}
+
+// parseMasterKey decodes a master key written as hexadecimal characters.
+// The decoding error is dropped on purpose: it would quote a character of
+// the key.
+//
+// raw is the hexadecimal text. It returns the raw key bytes in a Secret, and
+// false when raw is not exactly masterKeySize bytes in hexadecimal.
+func parseMasterKey(raw string) (Secret, bool) {
+	if len(raw) != hex.EncodedLen(masterKeySize) {
+		return Secret{}, false
+	}
+	key, err := hex.DecodeString(raw)
+	if err != nil {
+		return Secret{}, false
+	}
+	return NewSecret(string(key)), true
+}
+
+// parsePreviousMasterKeys decodes a comma-separated list of master keys,
+// each written as hexadecimal characters.
+//
+// raw is the list. current is the decoded current master key, or a zero
+// Secret when it is missing or invalid. It returns the raw keys in list
+// order, or an error that names the faulty key by its position when a key is
+// malformed, repeats another one of the list, or is the current key.
+func parsePreviousMasterKeys(raw string, current Secret) ([]Secret, error) {
+	items := strings.Split(raw, ",")
+	keys := make([]Secret, 0, len(items))
+	positions := make(map[string]int, len(items))
+	for i, item := range items {
+		position := i + 1
+		key, ok := parseMasterKey(strings.TrimSpace(item))
+		if !ok {
+			return nil, fmt.Errorf("key %d of %d must be %s; separate the keys with commas", position, len(items), masterKeyFormat)
+		}
+		if !current.IsZero() && key.Reveal() == current.Reveal() {
+			return nil, fmt.Errorf("key %d is the current %s: list only the keys it replaced", position, EnvMasterKey)
+		}
+		if first, repeated := positions[key.Reveal()]; repeated {
+			return nil, fmt.Errorf("keys %d and %d are the same", first, position)
+		}
+		positions[key.Reveal()] = position
+		keys = append(keys, key)
+	}
+	return keys, nil
 }

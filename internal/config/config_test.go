@@ -10,15 +10,44 @@ import (
 	"testing"
 )
 
-const validDatabaseURL = "postgres://escale:s3cret-pw@db:5432/escale?sslmode=disable"
+const (
+	validDatabaseURL = "postgres://escale:s3cret-pw@db:5432/escale?sslmode=disable"
+	// Master keys in hexadecimal, as an operator writes them.
+	masterKeyHex   = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+	previousKeyHex = "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
+	olderKeyHex    = "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
+)
 
 // env returns a getenv function backed by vars.
 func env(vars map[string]string) func(string) string {
 	return func(name string) string { return vars[name] }
 }
 
+// validVars returns the required variables with valid values, overridden or
+// completed by extra.
+func validVars(extra map[string]string) map[string]string {
+	vars := map[string]string{
+		EnvDatabaseURL: validDatabaseURL,
+		EnvMasterKey:   masterKeyHex,
+	}
+	for name, value := range extra {
+		vars[name] = value
+	}
+	return vars
+}
+
+// rawKey returns the bytes a hexadecimal test key decodes to, as a string.
+func rawKey(t *testing.T, hexKey string) string {
+	t.Helper()
+	key, ok := parseMasterKey(hexKey)
+	if !ok {
+		t.Fatalf("test key %q does not decode", hexKey)
+	}
+	return key.Reveal()
+}
+
 func TestLoadAppliesDefaults(t *testing.T) {
-	cfg, err := Load(env(map[string]string{EnvDatabaseURL: validDatabaseURL}))
+	cfg, err := Load(env(validVars(nil)))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -31,14 +60,17 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if cfg.LogLevel != DefaultLogLevel {
 		t.Errorf("LogLevel = %v, want %v", cfg.LogLevel, DefaultLogLevel)
 	}
+	if len(cfg.PreviousMasterKeys) != 0 {
+		t.Errorf("PreviousMasterKeys has %d keys, want none", len(cfg.PreviousMasterKeys))
+	}
 }
 
 func TestLoadReadsOptionalVariables(t *testing.T) {
-	cfg, err := Load(env(map[string]string{
-		EnvDatabaseURL: validDatabaseURL,
-		EnvHTTPAddr:    "127.0.0.1:9000",
-		EnvLogLevel:    "DEBUG",
-	}))
+	cfg, err := Load(env(validVars(map[string]string{
+		EnvHTTPAddr:           "127.0.0.1:9000",
+		EnvLogLevel:           "DEBUG",
+		EnvPreviousMasterKeys: previousKeyHex + " , " + strings.ToUpper(olderKeyHex),
+	})))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -48,10 +80,32 @@ func TestLoadReadsOptionalVariables(t *testing.T) {
 	if cfg.LogLevel != slog.LevelDebug {
 		t.Errorf("LogLevel = %v, want DEBUG", cfg.LogLevel)
 	}
+	if len(cfg.PreviousMasterKeys) != 2 ||
+		cfg.PreviousMasterKeys[0].Reveal() != rawKey(t, previousKeyHex) ||
+		cfg.PreviousMasterKeys[1].Reveal() != rawKey(t, olderKeyHex) {
+		t.Errorf("PreviousMasterKeys do not hold the two listed keys, in order")
+	}
+}
+
+// US-02: the master key is decoded to the 32 bytes the cipher needs.
+func TestLoadDecodesTheMasterKey(t *testing.T) {
+	cfg, err := Load(env(validVars(nil)))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	key := []byte(cfg.MasterKey.Reveal())
+	if len(key) != masterKeySize {
+		t.Fatalf("MasterKey has %d bytes, want %d", len(key), masterKeySize)
+	}
+	for i, b := range key {
+		if b != byte(i) {
+			t.Fatalf("MasterKey byte %d = %#x, want %#x", i, b, i)
+		}
+	}
 }
 
 func TestLoadNamesMissingDatabaseURL(t *testing.T) {
-	_, err := Load(env(nil))
+	_, err := Load(env(map[string]string{EnvMasterKey: masterKeyHex}))
 	if err == nil {
 		t.Fatal("Load() succeeded without a database URL")
 	}
@@ -61,17 +115,40 @@ func TestLoadNamesMissingDatabaseURL(t *testing.T) {
 	}
 }
 
+// US-02: a missing required variable is named.
+func TestLoadNamesMissingMasterKey(t *testing.T) {
+	_, err := Load(env(map[string]string{EnvDatabaseURL: validDatabaseURL}))
+	if err == nil {
+		t.Fatal("Load() succeeded without a master key")
+	}
+	var varErr *VariableError
+	if !errors.As(err, &varErr) || varErr.Name != EnvMasterKey {
+		t.Fatalf("Load() error = %v, want a *VariableError naming %s", err, EnvMasterKey)
+	}
+	if !strings.Contains(err.Error(), "openssl rand -hex 32") {
+		t.Errorf("Load() error = %q, want it to say how to generate a key", err)
+	}
+}
+
 func TestLoadRejectsInvalidValues(t *testing.T) {
 	tests := []struct {
 		name     string
 		vars     map[string]string
 		variable string
 	}{
-		{"database URL with another scheme", map[string]string{EnvDatabaseURL: "mysql://u:p@db/escale"}, EnvDatabaseURL},
-		{"database URL that is not a URL", map[string]string{EnvDatabaseURL: "postgres://u:p@db:port with space/x"}, EnvDatabaseURL},
-		{"listen address without port", map[string]string{EnvDatabaseURL: validDatabaseURL, EnvHTTPAddr: "localhost"}, EnvHTTPAddr},
-		{"listen address with port out of range", map[string]string{EnvDatabaseURL: validDatabaseURL, EnvHTTPAddr: ":70000"}, EnvHTTPAddr},
-		{"unknown log level", map[string]string{EnvDatabaseURL: validDatabaseURL, EnvLogLevel: "verbose"}, EnvLogLevel},
+		{"database URL with another scheme", validVars(map[string]string{EnvDatabaseURL: "mysql://u:p@db/escale"}), EnvDatabaseURL},
+		{"database URL that is not a URL", validVars(map[string]string{EnvDatabaseURL: "postgres://u:p@db:port with space/x"}), EnvDatabaseURL},
+		{"listen address without port", validVars(map[string]string{EnvHTTPAddr: "localhost"}), EnvHTTPAddr},
+		{"listen address with port out of range", validVars(map[string]string{EnvHTTPAddr: ":70000"}), EnvHTTPAddr},
+		{"unknown log level", validVars(map[string]string{EnvLogLevel: "verbose"}), EnvLogLevel},
+		{"master key too short", validVars(map[string]string{EnvMasterKey: masterKeyHex[:62]}), EnvMasterKey},
+		{"master key too long", validVars(map[string]string{EnvMasterKey: masterKeyHex + "20"}), EnvMasterKey},
+		{"master key not hexadecimal", validVars(map[string]string{EnvMasterKey: strings.Repeat("zz", 32)}), EnvMasterKey},
+		{"master key in base64", validVars(map[string]string{EnvMasterKey: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="}), EnvMasterKey},
+		{"previous key malformed", validVars(map[string]string{EnvPreviousMasterKeys: previousKeyHex + ",abc"}), EnvPreviousMasterKeys},
+		{"previous key list with an empty item", validVars(map[string]string{EnvPreviousMasterKeys: previousKeyHex + ",,"}), EnvPreviousMasterKeys},
+		{"previous key equal to the master key", validVars(map[string]string{EnvPreviousMasterKeys: masterKeyHex}), EnvPreviousMasterKeys},
+		{"previous key listed twice", validVars(map[string]string{EnvPreviousMasterKeys: previousKeyHex + "," + strings.ToUpper(previousKeyHex)}), EnvPreviousMasterKeys},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -79,19 +156,40 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 			if err == nil {
 				t.Fatal("Load() succeeded, want an error")
 			}
-			if !strings.Contains(err.Error(), tt.variable) {
-				t.Errorf("Load() error = %q, want it to name %s", err, tt.variable)
+			var varErr *VariableError
+			if !errors.As(err, &varErr) || varErr.Name != tt.variable {
+				t.Errorf("Load() error = %q, want a *VariableError naming %s", err, tt.variable)
+			}
+		})
+	}
+}
+
+func TestLoadNamesTheFaultyPreviousKey(t *testing.T) {
+	tests := []struct {
+		name string
+		keys string
+		want string
+	}{
+		{"malformed", previousKeyHex + ",abc", "key 2 of 2"},
+		{"current key", olderKeyHex + "," + masterKeyHex, "key 2 is the current " + EnvMasterKey},
+		{"repeated", previousKeyHex + "," + olderKeyHex + "," + previousKeyHex, "keys 1 and 3 are the same"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Load(env(validVars(map[string]string{EnvPreviousMasterKeys: tt.keys})))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("Load() error = %v, want it to contain %q", err, tt.want)
 			}
 		})
 	}
 }
 
 func TestLoadReportsEveryProblemAtOnce(t *testing.T) {
-	_, err := Load(env(map[string]string{EnvHTTPAddr: "nope", EnvLogLevel: "loud"}))
+	_, err := Load(env(map[string]string{EnvHTTPAddr: "nope", EnvLogLevel: "loud", EnvPreviousMasterKeys: "short"}))
 	if err == nil {
 		t.Fatal("Load() succeeded, want an error")
 	}
-	for _, name := range []string{EnvDatabaseURL, EnvHTTPAddr, EnvLogLevel} {
+	for _, name := range []string{EnvDatabaseURL, EnvHTTPAddr, EnvLogLevel, EnvMasterKey, EnvPreviousMasterKeys} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("Load() error = %q, want it to name %s", err, name)
 		}
@@ -100,12 +198,29 @@ func TestLoadReportsEveryProblemAtOnce(t *testing.T) {
 
 func TestLoadErrorNeverEchoesTheDatabaseURL(t *testing.T) {
 	const password = "hunter2-very-secret"
-	_, err := Load(env(map[string]string{EnvDatabaseURL: "postgres://escale:" + password + "@db:bad port/escale"}))
+	_, err := Load(env(validVars(map[string]string{EnvDatabaseURL: "postgres://escale:" + password + "@db:bad port/escale"})))
 	if err == nil {
 		t.Fatal("Load() succeeded, want an error")
 	}
 	if strings.Contains(err.Error(), password) {
 		t.Fatalf("Load() error leaks the password: %q", err)
+	}
+}
+
+// US-02: a key that is almost valid must not appear, even in part, in the error.
+func TestLoadErrorNeverEchoesAMasterKey(t *testing.T) {
+	almost := previousKeyHex[:63] + "g"
+	_, err := Load(env(validVars(map[string]string{
+		EnvMasterKey:          almost,
+		EnvPreviousMasterKeys: previousKeyHex + "," + olderKeyHex[:40],
+	})))
+	if err == nil {
+		t.Fatal("Load() succeeded, want an error")
+	}
+	for _, fragment := range []string{almost[:16], olderKeyHex[:16], "'g'", "U+0067"} {
+		if strings.Contains(err.Error(), fragment) {
+			t.Errorf("Load() error leaks %q: %q", fragment, err)
+		}
 	}
 }
 

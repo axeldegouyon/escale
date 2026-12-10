@@ -2,8 +2,9 @@
 // public API on top of PostgreSQL.
 //
 // It is configured through environment variables (see internal/config). On
-// start it waits for the database, applies the pending migrations, then
-// serves HTTP until it receives SIGINT or SIGTERM, when it stops gracefully.
+// start it waits for the database, applies the pending migrations, moves the
+// stored secrets to the current master key, then serves HTTP until it
+// receives SIGINT or SIGTERM, when it stops gracefully.
 //
 // This file is the composition root: the only place that knows the concrete
 // adapters and wires them into the application.
@@ -22,7 +23,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/axeldegouyon/escale/internal/config"
+	"github.com/axeldegouyon/escale/internal/infra/aesgcm"
 	"github.com/axeldegouyon/escale/internal/infra/postgres"
 	"github.com/axeldegouyon/escale/internal/logging"
 	"github.com/axeldegouyon/escale/internal/rest"
@@ -34,7 +38,8 @@ import (
 var version = "dev"
 
 const (
-	// bootTimeout bounds the wait for the database and the migrations.
+	// bootTimeout bounds the wait for the database, the migrations and the
+	// re-encryption of the stored secrets.
 	bootTimeout = 60 * time.Second
 	// shutdownTimeout bounds the time given to in-flight requests on stop.
 	shutdownTimeout = 20 * time.Second
@@ -79,12 +84,50 @@ func run(ctx context.Context, getenv func(string) string, logOutput io.Writer) e
 		return fmt.Errorf("migrate the database: %w", err)
 	}
 	logger.Info("database ready", "migrations_applied", applied)
+	if err := reencryptSecrets(bootCtx, cfg, pool, logger); err != nil {
+		return err
+	}
 
 	router := rest.NewRouter(rest.Dependencies{
 		Logger:   logger,
 		Database: pool,
 	})
 	return serve(ctx, rest.NewServer(cfg.HTTPAddr, router, logger), logger)
+}
+
+// reencryptSecrets moves the stored secrets sealed with a previous master
+// key to the current one, so that a key rotation completes at startup.
+//
+// ctx bounds the run. cfg holds the master keys. pool is the database.
+// logger receives the outcome. It returns an error that says which variable
+// to fix when a stored secret was sealed with a master key that is not
+// configured, or the error that stopped the re-encryption; then nothing is
+// re-encrypted.
+func reencryptSecrets(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) error {
+	previous := make([][]byte, len(cfg.PreviousMasterKeys))
+	for i, key := range cfg.PreviousMasterKeys {
+		previous[i] = []byte(key.Reveal())
+	}
+	box, err := aesgcm.NewSecretBox([]byte(cfg.MasterKey.Reveal()), previous...)
+	if err != nil {
+		return fmt.Errorf("load the master keys: %w", err)
+	}
+
+	count, err := postgres.ReencryptSecrets(ctx, pool, box)
+	if errors.Is(err, aesgcm.ErrUnknownKey) {
+		return fmt.Errorf("re-encrypt the stored secrets: %w; add the master key it was sealed with to %s", err, config.EnvPreviousMasterKeys)
+	}
+	if err != nil {
+		return fmt.Errorf("re-encrypt the stored secrets: %w", err)
+	}
+	if count > 0 {
+		logger.InfoContext(ctx, "stored secrets re-encrypted with the current master key", "count", count)
+	}
+	if len(cfg.PreviousMasterKeys) > 0 {
+		logger.InfoContext(ctx, "every stored secret now uses the current master key: the previous keys can be removed from the configuration",
+			"variable", config.EnvPreviousMasterKeys)
+	}
+	return nil
 }
 
 // serve listens on server.Addr and serves until ctx is canceled, then gives

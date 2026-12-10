@@ -26,6 +26,25 @@ func TestRunRefusesToStartWithoutADatabaseURL(t *testing.T) {
 	}
 }
 
+// US-02: started without a master key, the binary names the variable before
+// it touches the database.
+func TestRunRefusesToStartWithoutAMasterKey(t *testing.T) {
+	var logs bytes.Buffer
+	env := map[string]string{config.EnvDatabaseURL: "postgres://escale:pw@db.invalid:5432/escale"}
+
+	err := run(context.Background(), func(name string) string { return env[name] }, &logs)
+
+	if err == nil {
+		t.Fatal("run() started without a master key")
+	}
+	if !strings.Contains(err.Error(), config.EnvMasterKey) {
+		t.Errorf("run() error = %q, want it to name %s", err, config.EnvMasterKey)
+	}
+	if logs.Len() != 0 {
+		t.Errorf("run() logged before the configuration was valid: %s", logs.String())
+	}
+}
+
 // US-01: the process itself exits with a non-zero code and the message on stderr.
 func TestBinaryExitsWithNonZeroCodeWithoutADatabaseURL(t *testing.T) {
 	if os.Getenv("ESCALE_TEST_RUN_MAIN") == "1" {
