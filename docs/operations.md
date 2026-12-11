@@ -66,6 +66,28 @@ With Docker Compose, set `ESCALE_METRICS_ADDR=:9090` in `.env`: a Prometheus ser
 
 `GET /healthz` answers 200 while the process runs; `GET /readyz` answers 503 when the database is unreachable. Every response carries an `X-Request-ID` header, also written in the JSON logs.
 
+## Background jobs
+
+Work that does not belong to a request, such as sending emails, building the search index or delivering webhooks, runs as background jobs. They are stored in the `jobs` table of the database, so they survive a restart, and every instance runs them: each job goes to one instance only, and no extra service is needed.
+
+- **Retries.** A job that fails is tried again after 30 seconds, then 1, 2, 4 minutes and so on, up to 1 hour between tries. After its last try (8 by default, about an hour after the first), it is marked as failed and kept, with its last error, for you to inspect. A job that succeeds is deleted.
+- **Stops and crashes.** On stop, running jobs get 10 seconds to finish. A job cut short by a crash runs again once its lease ends, at most 6 minutes later.
+- **Several instances.** Leases are times, so keep the instances' clocks synchronized, as NTP does by default.
+
+To list the failed jobs:
+
+```sql
+SELECT id, kind, attempts, last_error, updated_at FROM jobs WHERE status = 'failed' ORDER BY updated_at DESC;
+```
+
+Once the cause is fixed, such as a mail server that refused the connection, run a failed job again with its tries counted from zero:
+
+```sql
+UPDATE jobs SET status = 'queued', attempts = 0, run_at = now(), last_error = NULL, updated_at = now() WHERE id = '...';
+```
+
+The update fails with a unique violation when the same work is already queued; delete the failed job instead. A job's payload holds IDs only, and the handlers keep personal data out of their errors.
+
 ## Using your own PostgreSQL
 
 Escale needs PostgreSQL 16 or later with the [pgvector](https://github.com/pgvector/pgvector) extension. Escale's role needs no superuser rights, but pgvector is not a trusted extension, so a superuser creates it once:

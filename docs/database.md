@@ -1,6 +1,6 @@
 # Escale: data model
 
-Last updated: 11 Dec 2026. **Status: validated by the maintainer on 11 Dec 2026; it evolves during development.** The logical data model (LDM) is drawn in [diagrams/ldm.puml](diagrams/ldm.puml). Stories referred to as US-nn are in [backlog.md](backlog.md), and the architecture is in [architecture.md](architecture.md).
+Last updated: 12 Dec 2026. **Status: validated by the maintainer on 11 Dec 2026; it evolves during development.** The logical data model (LDM) is drawn in [diagrams/ldm.puml](diagrams/ldm.puml). Stories referred to as US-nn are in [backlog.md](backlog.md), and the architecture is in [architecture.md](architecture.md).
 
 ![Escale logical data model](images/ldm.png)
 
@@ -42,7 +42,7 @@ Last updated: 11 Dec 2026. **Status: validated by the maintainer on 11 Dec 2026;
 | Tickets | `ticket_categories`, `tickets`, `ticket_messages`, `ticket_events`, `attachments`, `ratings`, `saved_replies` | Internal notes and AI drafts are messages with a `visibility`: the customer query filters on `visibility = 'public'` (US-26). The chat transcript is copied into the ticket as messages, so it outlives the chat. `waiting_since` orders the inbox (US-29). The problem detector chooses among the categories that have a `detection_hint`, the text that tells the model when the category applies, plus an explicit request for a person: the categories are configured once, and a detected problem opens a ticket in the right category (US-18). `ticket_events` stores every change for the history, with IDs and reasons but no text. Each file has its own data key, sealed by the master key, so erasing a file needs no re-encryption |
 | Announcements | `announcements`, `announcement_translations`, `announcement_updates`, `announcement_update_translations`, `announcement_subscriptions` | An incident has a status and a start time; news has neither. Updates are added to a timeline, never overwritten. At most one announcement is pinned, which a unique partial index enforces |
 | Email and webhooks | `contact_requests`, `email_messages`, `inbound_emails`, `webhook_endpoints`, `webhook_deliveries` | A visitor's contact form is kept in `contact_requests` until it is emailed to the agents, so the job payload holds its ID, not the message (US-11). The email log keeps the status and the recipient, not the content, which is rendered from IDs at send time (US-33). An inbound email's `Message-ID` is unique, so a retried poll adds a reply once. A webhook delivery keeps its signed payload, which holds IDs only, so every retry sends the same bytes |
-| Audit, privacy and platform | `audit_log`, `privacy_requests`, `jobs`, `report_counters` | Jobs are claimed with `FOR UPDATE SKIP LOCKED` and leased until `locked_until`. A unique key on `(kind, dedupe_key)` among queued jobs makes replies within 2 minutes share one email. A finished job is deleted. `report_counters` keeps daily figures without identity, so reports outlive the data that retention deletes |
+| Audit, privacy and platform | `audit_log`, `privacy_requests`, `jobs`, `report_counters` | Jobs are claimed with `FOR UPDATE SKIP LOCKED` and leased until `locked_until`, which only a running job has. Each claim counts one more attempt, and the outcome of a try is recorded only while `attempts` still matches its claim, so an instance whose lease expired cannot overwrite a newer try. A unique key on `(kind, dedupe_key)` among queued jobs makes replies within 2 minutes share one email. The payload is a JSON object of IDs, at most 2 KB. A finished job is deleted; a failed one is kept with `last_error`, at most 2,000 characters (US-06). `report_counters` keeps daily figures without identity, so reports outlive the data that retention deletes |
 
 ## Personal data: where it lives and when it goes
 
@@ -56,6 +56,7 @@ Last updated: 11 Dec 2026. **Status: validated by the maintainer on 11 Dec 2026;
 | Staff identity and sign-ins | `staff_users`, `sessions`, `audit_log` | A deleted staff member leaves their name in `audit_log.actor_label`, and the other tables set their key to null |
 | Visitor contact messages | `contact_requests` | Once emailed to the agents; the email log keeps the delivery status without the message |
 | Setup, invitation and subscription links | `one_time_tokens` | Once used or expired, by the retention job |
+| Background jobs | `jobs` | Payloads hold IDs only, and handlers keep personal data out of `last_error`. A finished job is deleted; failed ones are kept until the retention period is decided, see below |
 | IP addresses | Nowhere | They stay in memory for rate limiting (US-07) |
 
 ## Decisions

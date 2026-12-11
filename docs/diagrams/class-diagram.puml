@@ -213,8 +213,8 @@ package "Application  (internal/app)" as A #E8F5E9 {
     +Erase(customerID)
   }
   class JobRunner <<Command invoker>> {
-    -queue: JobQueue
-    -handlers: map[JobType]JobHandler
+    -store: JobStore
+    -handlers: map[JobKind]JobHandler
     +Run(ctx)
   }
   interface JobHandler <<Command>> {
@@ -378,8 +378,11 @@ package "Domain  (internal/domain)" as D #FFF8E1 {
       +Query(ctx, text, vector, lang, k): Passage[]
     }
     interface JobQueue {
-      +Enqueue(ctx, job, runAt, dedupeKey)
-      +Claim(ctx): Job
+      +Enqueue(ctx, job: NewJob)
+    }
+    interface JobStore {
+      +Claim(ctx, kinds, lease): Job
+      +Complete / Retry(delay) / Fail
     }
     interface EventPublisher {
       +Publish(ctx, events)
@@ -616,6 +619,7 @@ TicketRepository <|........ PgTicketRepository
 OtherRepositories <|........ PgRepositories
 SearchIndex <|........ PgSearchIndex
 JobQueue <|........ PgJobQueue
+JobStore <|........ PgJobQueue
 EventPublisher <|........ PgOutboxPublisher
 UnitOfWork <|........ PgUnitOfWork
 RealtimeBroker <|........ PgNotifyBroker
