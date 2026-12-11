@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -87,7 +86,8 @@ func TestHandlerErrorLogsServerFailuresOnly(t *testing.T) {
 }
 
 func TestRequestErrorNeverEchoesTheInput(t *testing.T) {
-	errs := errorResponder{logger: logging.New(io.Discard, slog.LevelInfo)}
+	var logs bytes.Buffer
+	errs := errorResponder{logger: logging.New(&logs, slog.LevelDebug)}
 	rec := httptest.NewRecorder()
 
 	errs.requestError(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil),
@@ -96,5 +96,11 @@ func TestRequestErrorNeverEchoesTheInput(t *testing.T) {
 	p := decodeProblem(t, rec, http.StatusBadRequest)
 	if strings.Contains(rec.Body.String(), "script") || p.Detail == nil || *p.Detail != detailMalformed {
 		t.Errorf("body = %s, want the generic malformed-request detail", rec.Body)
+	}
+	if strings.Contains(logs.String(), "script") {
+		t.Errorf("debug log = %s, want no part of the input", logs.String())
+	}
+	if findRecord(t, &logs, "malformed request")["error_type"] == nil {
+		t.Errorf("debug log = %s, want the error type", logs.String())
 	}
 }

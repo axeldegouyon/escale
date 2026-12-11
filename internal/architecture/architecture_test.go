@@ -32,12 +32,14 @@ type rule struct {
 
 // rules are the layer rules of docs/architecture.md: the domain depends on
 // nothing outside itself, the application on the domain only, the HTTP layer
-// never reaches an adapter, and adapters never reach the application or HTTP
-// layers. Only cmd/escale, the composition root, may import everything.
+// never reaches an adapter or its library (the database driver, Prometheus)
+// and is the only one to read the API contract, and adapters never reach the
+// application or HTTP layers. Only cmd/escale, the composition root, may
+// import everything.
 var rules = []rule{
 	{layer: "internal/domain", stdlibOnly: true, forbidden: []string{"net/http", "database/sql"}},
-	{layer: "internal/app", mayImport: []string{"internal/domain"}, forbidden: []string{"net/http", "database/sql", "github.com/jackc/pgx"}},
-	{layer: "internal/rest", mayImport: []string{"internal/domain", "internal/app", "internal/logging"}, forbidden: []string{"database/sql", "github.com/jackc/pgx"}},
+	{layer: "internal/app", mayImport: []string{"internal/domain"}, forbidden: []string{"net/http", "database/sql", "github.com/jackc/pgx", "github.com/prometheus", "github.com/getkin"}},
+	{layer: "internal/rest", mayImport: []string{"internal/domain", "internal/app", "internal/logging", "api"}, forbidden: []string{"database/sql", "github.com/jackc/pgx", "github.com/prometheus"}},
 	{layer: "internal/infra", mayImport: []string{"internal/domain", "internal/logging"}},
 	{layer: "internal/config", stdlibOnly: true},
 	{layer: "internal/logging", stdlibOnly: true},
@@ -117,6 +119,8 @@ func TestViolationsCatchesBrokenRules(t *testing.T) {
 		{"domain on an adapter", domainRule, []string{module + "/internal/infra/postgres"}, false, true},
 		{"REST on the domain", restRule, []string{module + "/internal/domain"}, false, false},
 		{"REST on an adapter", restRule, []string{module + "/internal/infra/postgres"}, false, true},
+		{"REST on Prometheus", restRule, []string{"github.com/prometheus/client_golang/prometheus"}, false, true},
+		{"adapter on Prometheus", infraRule, []string{"github.com/prometheus/client_golang/prometheus"}, false, false},
 		{"adapter on the application", infraRule, []string{module + "/internal/app/tickets"}, false, true},
 		{"adapter test on the test helpers", infraRule, []string{module + "/internal/testutil/pgtest", module + "/migrations"}, true, false},
 		{"adapter code on the test helpers", infraRule, []string{module + "/internal/testutil/pgtest"}, false, true},

@@ -39,6 +39,26 @@ func TestRecoverPanicsAnswersInternalErrorWithoutDetails(t *testing.T) {
 	}
 }
 
+// A handler that panics after describing its body, such as a file download,
+// must not leave that description on the error answer.
+func TestRecoverPanicsDropsTheHandlersBodyHeaders(t *testing.T) {
+	handler := recoverPanics(logging.New(io.Discard, slog.LevelInfo))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "52000")
+		w.Header().Set("Content-Disposition", `attachment; filename="cv.pdf"`)
+		w.Header().Set("Content-Encoding", "gzip")
+		panic("failure while reading the file")
+	}))
+
+	rec := serve(handler, http.MethodGet, "/", nil)
+
+	decodeProblem(t, rec, http.StatusInternalServerError)
+	for _, name := range []string{"Content-Length", "Content-Disposition", "Content-Encoding"} {
+		if got := rec.Header().Get(name); got != "" {
+			t.Errorf("%s = %q, want it dropped from the problem answer", name, got)
+		}
+	}
+}
+
 func TestRecoverPanicsAbortsAResponseAlreadyStarted(t *testing.T) {
 	logger := logging.New(io.Discard, slog.LevelInfo)
 	handler := recoverPanics(logger)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

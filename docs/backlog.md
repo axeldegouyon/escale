@@ -1,6 +1,6 @@
 # Escale: objective and backlog
 
-Last updated: 9 Dec 2026. The objective statement opens the backlog; both were validated by the maintainer on 8 Dec 2026 and stay open to revision during development. The architecture and the feasibility findings are in [architecture.md](architecture.md).
+Last updated: 11 Dec 2026. The objective statement opens the backlog; both were validated by the maintainer on 8 Dec 2026 and stay open to revision during development. The architecture and the feasibility findings are in [architecture.md](architecture.md).
 
 ## Objective
 
@@ -58,7 +58,7 @@ Chat history is optional: the administrator chooses whether chats are kept for a
 | Deployment | One application container plus PostgreSQL; minimum 1 vCPU and 1 GB RAM |
 | Scaling | Stateless application instances behind a load balancer; PostgreSQL as the only required store; file storage on local disk or any S3-compatible service |
 | Paid services | None apart from LLM APIs |
-| LLM access | Provider-agnostic and switchable in settings, without code changes: any OpenAI-compatible endpoint (OpenAI, DeepInfra, Sail Research, local models) set by base URL, API key and model; Anthropic through its own API. Each task (chat answers, problem detection, embeddings) can use its own provider and model, with an optional fallback provider |
+| LLM access | Provider-agnostic and switchable in settings, without code changes: any OpenAI-compatible endpoint (OpenAI, DeepInfra, Sail Research, local models) or any Anthropic-compatible endpoint (Anthropic's Messages API, and providers that serve it), each set by base URL, API key and model. Each task (chat answers, problem detection, embeddings) can use its own provider and model, with an optional fallback provider |
 | Stack | Back end in Go (single binary, web app embedded); JS SDK and web app in TypeScript, with SDK types generated from the OpenAPI spec. Decided 8 Dec 2026 |
 | Team | The maintainer with AI coding agents |
 | Timeline | A usable core on Sesamind first; no hard deadline |
@@ -77,7 +77,7 @@ Escale stores personal data: names, email addresses, messages and attached files
 | Topic | Decision |
 | --- | --- |
 | Back-end language | Go for the server; TypeScript for the JS SDK and web app |
-| Anonymous visitors | Anyone can chat; opening a ticket requires an email verified by a one-time link |
+| Anonymous visitors | Revised 11 Dec 2026. The web app has two sides. Visitors see the announcements, chat with the assistant and can send a message to the support team by email, behind a CAPTCHA whose provider is configurable. Signed-in customers also create and follow tickets |
 | Self-service target | No numeric target; measured in reports |
 | Default LLM provider | None preset: setup asks for a provider (OpenAI, DeepInfra, Sail Research or a custom OpenAI-compatible URL) and shows whether it offers a data-processing agreement |
 | AI access to attachments | A setting, off by default: when off, files go to people only; when on, the administrator is warned that file contents are sent to the LLM provider |
@@ -122,13 +122,13 @@ Build order follows the table: dependencies first, then priority (Must, Should, 
 | US-30 | Agent ticket view | Must | 26, 29 |
 | US-43 | Admin settings | Must | 08, 13, 33 |
 | US-46 | GDPR export and erasure | Must | 10, 12, 23 |
-| US-11 | Anonymous chat and verified-email tickets | Must | 10, 33 |
+| US-11 | Visitor chat and contact form | Must | 07, 10, 33 |
 | US-41 | Customer web app | Must | 17, 25, 26, 38, 40 |
 | US-20 | Host tools | Should | 12, 17 |
 | US-21 | Host customer context | Should | 10, 12 |
 | US-45 | Signed webhooks | Should | 06, 12 |
 | US-09 | Two-factor login for staff | Should | 08 |
-| US-14 | Anthropic adapter and provider fallback | Should | 13 |
+| US-14 | Anthropic-compatible adapter and provider fallback | Should | 13 |
 | US-28 | AI replies on tickets | Should | 16, 26 |
 | US-32 | SLA targets and alerts | Should | 23, 33 |
 | US-35 | Reply by email | Should | 26, 33 |
@@ -207,9 +207,9 @@ As the system, I want background jobs stored in PostgreSQL with retries, so that
 As the operator, I want limits per IP, per customer and per API key, so that abuse cannot drain the LLM budget or flood support.
 
 - Given a customer over the chat limit, when they send another message, then they get a 429 with a retry time and no LLM call is made.
-- Given Turnstile is configured, when a public form is sent without a valid token, then it is rejected.
+- Given a CAPTCHA provider is configured, when a public form is sent without a valid token, then it is rejected.
 
-*Technical:* token buckets in memory per instance, shared counters in PostgreSQL for the LLM budget; Turnstile optional. *Security/privacy:* IPs kept only in memory for limiting.
+*Technical:* token buckets in memory per instance, shared counters in PostgreSQL for the LLM budget; optional CAPTCHA behind a `CaptchaVerifier` port, with the provider chosen in settings (Cloudflare Turnstile, hCaptcha or reCAPTCHA, whose verification calls differ only by URL). *Security/privacy:* IPs kept only in memory for limiting.
 
 **US-08 Staff accounts, roles and sessions** — Must · Depends on: US-02, US-03
 
@@ -239,15 +239,15 @@ As a Sesamind user, I want to be recognized by Escale without a second login, so
 
 *Technical:* short-lived JWT (HS256 or EdDSA), audience and expiry checked. *Security/privacy:* only external ID, email, name and language stored; the signing secret never reaches the browser.
 
-**US-11 Anonymous chat and verified-email tickets** — Must · Depends on: US-10, US-33
+**US-11 Visitor chat and contact form** — Must · Depends on: US-07, US-10, US-33
 
-As a visitor who is not signed in, I want to chat and, if needed, open a ticket with my email, so that I get help before having an account.
+As a visitor who is not signed in, I want to chat with the assistant and, if needed, write to the support team, so that I get help before having an account.
 
-- Given an anonymous visitor, when they chat, then answers work with the same limits as signed-in customers.
-- Given they open a ticket, when they enter an email, then the ticket is created only after they click a one-time link valid 30 minutes.
-- Given an unknown or known email, when a link is requested, then the same neutral message is shown.
+- Given an anonymous visitor, when they chat, then answers work with the same limits as signed-in customers, and no ticket can be created.
+- Given the visitor sends the contact form (email, message, optional chat transcript), when the CAPTCHA token is valid, then the message is emailed to the agents with the visitor's address as Reply-To, and a neutral confirmation is shown.
+- Given a CAPTCHA provider is configured, when the form is sent without a valid token, then it is refused and no email is queued.
 
-*Security/privacy:* link tokens hashed at rest, single use; anonymous chats deleted when the session ends unless chat history is on.
+*Security/privacy:* recipients are the agents only, never an address the visitor types, so the form cannot relay mail; limits per IP and per address; the message is kept only until it is sent; anonymous chats deleted when the session ends unless chat history is on.
 
 **US-12 Installation API keys** — Must · Depends on: US-08
 
@@ -270,13 +270,14 @@ As an administrator, I want to connect any OpenAI-compatible provider (OpenAI, D
 
 *Technical:* `LLMProvider` interface (chat stream, structured completion, embed) with an OpenAI-compatible adapter that speaks the Responses API or Chat Completions, set per provider by an "API style" setting and confirmed by the capability test; per-call timeout; a metering decorator records tokens and cost per task and stops calls once the budget cap is reached (US-07). *Security/privacy:* keys encrypted (US-02); requests carry no customer email or name unless a task needs them.
 
-**US-14 Anthropic adapter and provider fallback** — Should · Depends on: US-13
+**US-14 Anthropic-compatible adapter and provider fallback** — Should · Depends on: US-13
 
-As an administrator, I want Anthropic models and a fallback provider, so that the assistant keeps working when one provider fails.
+As an administrator, I want to connect any Anthropic-compatible provider (Anthropic, or another that serves the Messages API) by base URL, key and model, and a fallback provider, so that I can use those models with all their features and the assistant keeps working when one provider fails.
 
+- Given an Anthropic-compatible provider is saved, when Escale tests it, then the same capability test as US-13 runs, through the Messages API.
 - Given the main provider returns errors or rate limits, when a request fails twice, then it goes to the fallback provider and the switch is logged.
 
-*Technical:* second adapter behind the same interface; a decorator adds fallback and retries.
+*Technical:* second adapter behind the same `LLMProvider` interface, speaking the Messages API natively: Anthropic's OpenAI-compatible endpoint is meant for testing, ignores strict tool schemas and has no prompt caching; a decorator adds fallback and retries.
 
 **US-15 Knowledge base articles** — Must · Depends on: US-03, US-08
 
@@ -312,11 +313,11 @@ As a customer, I want to ask a question and see the answer appear as it is writt
 
 As a customer, I want the assistant to open a ticket when my problem is important or when I ask for the support team, so that a real problem is tracked without starting over.
 
-- Given the problem detector classifies a message as an important problem (payment, account access, data, legal, or explicit request), when the assistant proposes a ticket and the customer confirms, then a ticket is created in the chat with the transcript attached.
+- Given the problem detector classifies a message as an important problem (a ticket category with a detection hint, such as payment, account access, data or legal, or an explicit request for a person), when the assistant proposes a ticket in that category and the signed-in customer confirms, then a ticket is created in the chat with the transcript attached.
 - Given the customer asks to write to the support team, when they send their message, then it becomes a ticket.
 - Given a ticket is created from a chat, when the customer opens the ticket list, then it is there with its number.
 
-*Technical:* structured-output classifier using the detection model (US-13), run on each question in parallel with the search so it adds no wait; categories configurable. *Security/privacy:* the customer always confirms before a ticket is opened in their name.
+*Technical:* structured-output classifier using the detection model (US-13), run on each question in parallel with the search so it adds no wait; it picks among the ticket categories that have a detection hint, so the categories are configured once, in one list. A visitor is offered the contact form instead (US-11). *Security/privacy:* the customer always confirms before a ticket is opened in their name.
 
 **US-19 Prompt-injection and output guards** — Must · Depends on: US-17
 
@@ -368,7 +369,7 @@ As a customer, I want to report a problem with a subject, a category, a descript
 - Given a valid form, when it is sent, then the ticket is created, its number is shown and the agents are alerted (US-34).
 - Given a description over 10,000 characters or a disallowed file, when it is sent, then a clear error names the field.
 
-*Security/privacy:* only identified customers (or verified emails, US-11) create tickets; categories come from settings.
+*Security/privacy:* only signed-in customers create tickets (visitors use the contact form, US-11); categories come from settings.
 
 **US-25 Customer ticket list** — Must · Depends on: US-24
 
@@ -502,6 +503,8 @@ As a host developer, I want a typed TypeScript SDK generated from the OpenAPI sp
 **US-41 Customer web app** — Must · Depends on: US-17, US-25, US-26, US-38, US-40
 
 As a customer, I want a fast, modern web app with the chat, my tickets and the announcements, in my language and in light or dark mode, so that I get help from any device.
+
+The app has two sides: visitors see the announcements, the chat and the contact form (US-11); signed-in customers also see their tickets.
 
 - Given a phone on a 4G connection, when the app first loads, then it is usable within 2 s and the JavaScript bundle stays under 150 KB compressed.
 - Given my browser language is French, when I open the app, then it is in French, and I can switch to English.

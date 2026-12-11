@@ -61,10 +61,15 @@ package "Presentation  (internal/rest)   TB1: untrusted input" as P #E3F2FD {
     +Recover(next)
     +SecurityHeaders(next)
     +LimitBody(next)
+    +ValidateRequest(next)
+    +Metrics(next)
     +RateLimit(next)
     +CORS(next)
     +BearerAuth(audience, next)
     +APIKeyAuth(scope, next)
+  }
+  interface RequestObserver {
+    +ObserveRequest(method, route, status, duration)
   }
   class HealthHandler {
     +GetHealth()
@@ -113,7 +118,6 @@ package "Application  (internal/app)" as A #E8F5E9 {
     -jobs: JobQueue
     +SessionFromHostToken(token): Tokens
     +StartAnonymous(): Tokens
-    +VerifyEmail(token): Tokens
     +Refresh(refreshToken): Tokens
   }
   class AssistantService <<Facade>> {
@@ -194,6 +198,11 @@ package "Application  (internal/app)" as A #E8F5E9 {
     -log: AuditLog
     +Record(actor, action, target, diff)
   }
+  class ContactService {
+    -captcha: CaptchaVerifier
+    -jobs: JobQueue
+    +Send(form, captchaToken): error
+  }
   class PrivacyService {
     -customers: CustomerRepository
     -tickets: TicketRepository
@@ -218,6 +227,7 @@ package "Application  (internal/app)" as A #E8F5E9 {
     +OnTicketCreated(e)
     +OnTicketReplied(e)
     +SendGroupedReply(ticketID)
+    +SendContactRequest(id)
   }
   class WebhookService <<Observer>> {
     -endpoints: WebhookRepository
@@ -256,7 +266,7 @@ package "Domain  (internal/domain)" as D #FFF8E1 {
       -externalID: string
       -email: Email
       -language: Language
-      -verified: bool
+      +IsVisitor(): bool
     }
     class StaffUser {
       -id: StaffID
@@ -330,6 +340,11 @@ package "Domain  (internal/domain)" as D #FFF8E1 {
       -hash: KeyHash
       -scopes: Scope[]
     }
+    class ContactRequest {
+      -email: Email
+      -message: string
+      -sourceChatID: ChatID
+    }
     class Rating {
       -helpful: bool
       -comment: string
@@ -387,6 +402,9 @@ package "Domain  (internal/domain)" as D #FFF8E1 {
       +FetchContext(ctx, extID): JSON
       +PostEvent(ctx, url, payload): error
     }
+    interface CaptchaVerifier {
+      +Verify(ctx, token): bool
+    }
     interface HostTokenVerifier {
       +Verify(token): HostClaims
     }
@@ -441,7 +459,11 @@ package "Infrastructure  (internal/infra)" as I #ECEFF1 {
       -model: string
       -apiStyle: Responses | ChatCompletions
     }
-    class AnthropicProvider <<Adapter>>
+    class AnthropicCompatibleProvider <<Adapter>> {
+      -baseURL: URL
+      -apiKey: Secret
+      -model: string
+    }
     class FallbackProvider <<Decorator>> {
       -primary: LLMProvider
       -secondary: LLMProvider
@@ -470,6 +492,12 @@ package "Infrastructure  (internal/infra)" as I #ECEFF1 {
     class IMAPMailboxReader <<Adapter>>
     class NetDNSResolver
   }
+  package "Metrics   operators only, off by default" as M #ECEFF1 {
+    class PrometheusMetrics <<Adapter>> {
+      +ObserveRequest(...)
+      +Handler(): GET /metrics
+    }
+  }
   package "Security and time" as S #ECEFF1 {
     class AESGCMSecretBox <<HKDF-derived keys>> {
       -current: Key
@@ -477,6 +505,9 @@ package "Infrastructure  (internal/infra)" as I #ECEFF1 {
       +Reseal(enc): Encrypted
     }
     class Argon2idHasher
+    class SiteverifyCaptcha <<Adapter>> {
+      -provider: Turnstile | hCaptcha | reCAPTCHA
+    }
     class SystemClock
   }
 }
@@ -510,6 +541,7 @@ AuthHandler --> IdentityService
 AuthHandler --> CustomerIdentityService
 ChatHandler --> AssistantService
 ChatHandler --> TicketService
+ChatHandler --> ContactService
 TicketHandler --> TicketService
 TicketHandler --> AttachmentService
 KnowledgeHandler --> KnowledgeService
@@ -564,6 +596,8 @@ AnnouncementService -[hidden]-> Announcement
 AnnouncementService -[hidden]-> Subscription
 ReportService -[hidden]-> Rating
 RetentionService -[hidden]-> Clock
+ContactService -[hidden]-> CaptchaVerifier
+ContactService -[hidden]-> ContactRequest
 
 ' Domain model
 Ticket *-- TicketMessage
@@ -586,7 +620,7 @@ EventPublisher <|........ PgOutboxPublisher
 UnitOfWork <|........ PgUnitOfWork
 RealtimeBroker <|........ PgNotifyBroker
 LLMProvider <|........ OpenAICompatibleProvider
-LLMProvider <|........ AnthropicProvider
+LLMProvider <|........ AnthropicCompatibleProvider
 LLMProvider <|........ FallbackProvider
 LLMProvider <|........ RedactingProvider
 LLMProvider <|........ MeteringProvider
@@ -600,8 +634,10 @@ EmailSender <|........ SMTPEmailSender
 MailboxReader <|........ IMAPMailboxReader
 DNSResolver <|........ NetDNSResolver
 SecretBox <|........ AESGCMSecretBox
+RequestObserver <|.. PrometheusMetrics
 PasswordHasher <|........ Argon2idHasher
 Clock <|........ SystemClock
+CaptchaVerifier <|........ SiteverifyCaptcha
 
 legend right
   <b>Reading the diagram</b>

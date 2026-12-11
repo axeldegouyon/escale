@@ -1,0 +1,48 @@
+# A contract that breaks every request input rule once, to prove that the
+# contract test catches each of them.
+openapi: 3.1.0
+info: {title: Unbounded, version: "1"}
+paths:
+  /v1/unbounded/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, minimum: 1}}
+    post:
+      security: []
+      parameters:
+        - {name: q, in: query, schema: {type: string}}
+        - {name: when, in: query, schema: {type: string, format: uri, maxLength: 100}}
+        - {name: size, in: query, schema: {type: number, maximum: 10}}
+        - name: raw
+          in: query
+          content:
+            application/json:
+              schema: {type: string, maxLength: 10}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                fine: {type: string, maxLength: 10}
+                kind: {type: string, enum: [a, b]}
+                note: {type: string}
+                list: {type: array, items: {type: string, maxLength: 5}}
+                any: {}
+                loose:
+                  type: object
+                  properties:
+                    deep: {type: string, maxLength: 5}
+                choice:
+                  oneOf:
+                    - {type: string, maxLength: 5}
+                    - {type: integer}
+          text/plain:
+            schema: {type: string, maxLength: 10}
+      responses:
+        "204": {description: Done.}
+  /unversioned:
+    get:
+      security: []
+      responses:
+        "204": {description: Done.}

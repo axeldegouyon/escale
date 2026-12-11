@@ -3,8 +3,9 @@
 //
 // It is configured through environment variables (see internal/config). On
 // start it waits for the database, applies the pending migrations, moves the
-// stored secrets to the current master key, then serves HTTP until it
-// receives SIGINT or SIGTERM, when it stops gracefully.
+// stored secrets to the current master key, then serves the API, and the
+// metrics when they are on, until it receives SIGINT or SIGTERM, when it
+// stops gracefully.
 //
 // This file is the composition root: the only place that knows the concrete
 // adapters and wires them into the application.
@@ -28,6 +29,7 @@ import (
 	"github.com/axeldegouyon/escale/internal/config"
 	"github.com/axeldegouyon/escale/internal/infra/aesgcm"
 	"github.com/axeldegouyon/escale/internal/infra/postgres"
+	"github.com/axeldegouyon/escale/internal/infra/prom"
 	"github.com/axeldegouyon/escale/internal/logging"
 	"github.com/axeldegouyon/escale/internal/rest"
 	"github.com/axeldegouyon/escale/migrations"
@@ -88,11 +90,22 @@ func run(ctx context.Context, getenv func(string) string, logOutput io.Writer) e
 		return err
 	}
 
-	router := rest.NewRouter(rest.Dependencies{
-		Logger:   logger,
-		Database: pool,
-	})
-	return serve(ctx, rest.NewServer(cfg.HTTPAddr, router, logger), logger)
+	deps := rest.Dependencies{Logger: logger, Database: pool}
+	var metricsServer *http.Server
+	if cfg.MetricsAddr != "" {
+		metrics := prom.NewMetrics(version, pool)
+		deps.RequestMetrics = metrics
+		metricsServer = rest.NewServer(cfg.MetricsAddr, metrics.Handler(logger), logger)
+	}
+	router, err := rest.NewRouter(deps)
+	if err != nil {
+		return fmt.Errorf("build the router: %w", err)
+	}
+	endpoints := []endpoint{{name: "api", server: rest.NewServer(cfg.HTTPAddr, router, logger)}}
+	if metricsServer != nil {
+		endpoints = append(endpoints, endpoint{name: "metrics", server: metricsServer})
+	}
+	return serve(ctx, logger, endpoints...)
 }
 
 // reencryptSecrets moves the stored secrets sealed with a previous master
@@ -130,34 +143,72 @@ func reencryptSecrets(ctx context.Context, cfg config.Config, pool *pgxpool.Pool
 	return nil
 }
 
-// serve listens on server.Addr and serves until ctx is canceled, then gives
-// in-flight requests up to shutdownTimeout to finish.
-//
-// It returns nil after a graceful stop, or the error that prevented
-// listening, stopped serving, or cut the shutdown short.
-func serve(ctx context.Context, server *http.Server, logger *slog.Logger) error {
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", server.Addr)
-	if err != nil {
-		return fmt.Errorf("listen on %s: %w", server.Addr, err)
-	}
-	served := make(chan error, 1)
-	go func() { served <- server.Serve(listener) }()
-	logger.Info("listening", "addr", listener.Addr().String())
+// endpoint is an HTTP server and the name it goes by in the logs.
+type endpoint struct {
+	// name is "api" or "metrics".
+	name   string
+	server *http.Server
+}
 
+// serve listens on the address of every endpoint, then serves them all until
+// ctx is canceled or one of them fails, and gives in-flight requests up to
+// shutdownTimeout to finish. No endpoint serves unless all of them can
+// listen, so a taken port stops the start.
+//
+// ctx ends the serving when canceled. logger receives the lifecycle lines.
+// It returns nil after a graceful stop, or the error that prevented
+// listening, stopped an endpoint, or cut the shutdown short.
+func serve(ctx context.Context, logger *slog.Logger, endpoints ...endpoint) error {
+	listeners := make([]net.Listener, 0, len(endpoints))
+	for _, e := range endpoints {
+		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", e.server.Addr)
+		if err != nil {
+			for _, opened := range listeners {
+				_ = opened.Close()
+			}
+			return fmt.Errorf("listen on %s for the %s: %w", e.server.Addr, e.name, err)
+		}
+		listeners = append(listeners, listener)
+	}
+
+	served := make(chan error, len(endpoints))
+	for i, e := range endpoints {
+		go func() {
+			err := e.server.Serve(listeners[i])
+			if !errors.Is(err, http.ErrServerClosed) {
+				err = fmt.Errorf("serve the %s: %w", e.name, err)
+			}
+			served <- err
+		}()
+		logger.Info("listening", "endpoint", e.name, "addr", listeners[i].Addr().String())
+	}
+
+	running := len(endpoints)
+	var failure error
 	select {
 	case err := <-served:
-		return fmt.Errorf("serve HTTP: %w", err)
+		running--
+		if !errors.Is(err, http.ErrServerClosed) {
+			failure = err
+		}
 	case <-ctx.Done():
 	}
 
 	logger.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("shut down the HTTP server: %w", err)
+	for _, e := range endpoints {
+		if err := e.server.Shutdown(shutdownCtx); err != nil && failure == nil {
+			failure = fmt.Errorf("shut down the %s server: %w", e.name, err)
+		}
 	}
-	if err := <-served; !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("serve HTTP: %w", err)
+	for ; running > 0; running-- {
+		if err := <-served; !errors.Is(err, http.ErrServerClosed) && failure == nil {
+			failure = err
+		}
+	}
+	if failure != nil {
+		return failure
 	}
 	logger.Info("stopped")
 	return nil

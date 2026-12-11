@@ -1,0 +1,90 @@
+# Operations that exist only in tests. They are added to api/openapi.yaml to
+# exercise the request validation on every kind of input before real /v1
+# operations exist, and they follow the contract rules themselves: every
+# request field is bounded.
+paths:
+  /v1/examples:
+    get:
+      operationId: listExamples
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PageLimit"
+      responses:
+        "200":
+          description: A page of examples.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExamplePage"
+  /v1/examples/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+    put:
+      operationId: putExample
+      security: []
+      parameters:
+        - name: dry_run
+          in: query
+          schema:
+            type: boolean
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Example"
+      responses:
+        "204":
+          description: Saved.
+schemas:
+  Example:
+    type: object
+    additionalProperties: false
+    required: [name, email]
+    properties:
+      name:
+        type: string
+        minLength: 1
+        maxLength: 20
+        pattern: "^[a-z ]+$"
+      email:
+        type: string
+        format: email
+        maxLength: 254
+      kind:
+        type: string
+        enum: [question, incident]
+      priority:
+        type: integer
+        minimum: 0
+        maximum: 3
+      tags:
+        type: array
+        maxItems: 3
+        items:
+          type: string
+          maxLength: 10
+      address:
+        type: object
+        additionalProperties: false
+        properties:
+          city:
+            type: string
+            maxLength: 50
+  ExamplePage:
+    type: object
+    required: [items]
+    properties:
+      items:
+        type: array
+        items:
+          $ref: "#/components/schemas/Example"
+      next_cursor:
+        $ref: "#/components/schemas/NextCursor"

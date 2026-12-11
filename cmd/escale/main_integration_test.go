@@ -133,35 +133,168 @@ func TestRunServesProbesAndStopsGracefully(t *testing.T) {
 	}
 }
 
+// startEscale runs Escale with env until every endpoint listens: the API,
+// and the metrics when env turns them on.
+//
+// It returns the logs and a function that stops Escale and returns the
+// error of run. It fails t when Escale does not start within 30s.
+func startEscale(t *testing.T, env map[string]string) (*syncBuffer, func() error) {
+	t.Helper()
+	logs := &syncBuffer{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, func(name string) string { return env[name] }, logs) }()
+	stop := func() error {
+		cancel()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(30 * time.Second):
+			t.Fatal("run() did not return within 30s of the cancel")
+			return nil
+		}
+	}
+
+	ready := `"msg":"listening","endpoint":"api"`
+	if env[config.EnvMetricsAddr] != "" {
+		ready = `"msg":"listening","endpoint":"metrics"`
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for !strings.Contains(logs.String(), ready) {
+		select {
+		case err := <-done:
+			cancel()
+			t.Fatalf("run() returned before listening: %v; logs:\n%s", err, logs.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			_ = stop()
+			t.Fatalf("the server did not start within 30s; logs:\n%s", logs.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return logs, stop
+}
+
 // startAndStop runs Escale with env until it listens, then stops it.
 //
 // It returns the logs, and fails t when Escale does not start within 30s or
 // does not stop cleanly.
 func startAndStop(t *testing.T, env map[string]string) string {
 	t.Helper()
-	var logs syncBuffer
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- run(ctx, func(name string) string { return env[name] }, &logs) }()
-
-	deadline := time.Now().Add(30 * time.Second)
-	for !strings.Contains(logs.String(), `"msg":"listening"`) {
-		select {
-		case err := <-done:
-			t.Fatalf("run() returned before listening: %v; logs:\n%s", err, logs.String())
-		default:
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the server did not start within 30s; logs:\n%s", logs.String())
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	cancel()
-	if err := <-done; err != nil {
+	logs, stop := startEscale(t, env)
+	if err := stop(); err != nil {
 		t.Fatalf("run() after cancel = %v, want nil", err)
 	}
 	return logs.String()
+}
+
+// fetch sends GET url and returns the status code and body, failing t on a
+// transport error.
+func fetch(t *testing.T, url string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatalf("build GET %s: %v", url, err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", url, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read GET %s: %v", url, err)
+	}
+	return resp.StatusCode, string(body)
+}
+
+// US-04: with ESCALE_METRICS_ADDR set, the metrics are served on a listener
+// of their own. The public port never serves them, and the paths of the
+// requests never reach them.
+func TestRunServesMetricsOnTheirOwnListener(t *testing.T) {
+	apiAddr, metricsAddr := freeAddr(t), freeAddr(t)
+	logs, stop := startEscale(t, map[string]string{
+		config.EnvDatabaseURL: pgtest.NewDatabase(t),
+		config.EnvHTTPAddr:    apiAddr,
+		config.EnvMetricsAddr: metricsAddr,
+		config.EnvMasterKey:   firstKeyHex,
+	})
+
+	if status := get(t, "http://"+apiAddr+"/healthz"); status != http.StatusOK {
+		t.Errorf("/healthz status = %d, want 200", status)
+	}
+	if status := get(t, "http://"+apiAddr+"/v1/tickets/tok-SECRET-123"); status != http.StatusNotFound {
+		t.Errorf("unknown path status = %d, want 404", status)
+	}
+	if status := get(t, "http://"+apiAddr+"/metrics"); status != http.StatusNotFound {
+		t.Errorf("/metrics on the public port: status = %d, want 404", status)
+	}
+	status, body := fetch(t, "http://"+metricsAddr+"/metrics")
+
+	if status != http.StatusOK {
+		t.Fatalf("/metrics status = %d, want 200", status)
+	}
+	for _, want := range []string{
+		`escale_http_requests_total{method="GET",route="GET /healthz",status="200"} 1`,
+		`escale_http_requests_total{method="GET",route="unmatched",status="404"} 2`,
+		`escale_build_info{version="dev"} 1`,
+		`escale_db_pool_max_connections `,
+		`process_resident_memory_bytes `,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics lack %q", want)
+		}
+	}
+	if strings.Contains(body, "tok-SECRET") || strings.Contains(body, "/v1/tickets") {
+		t.Error("metrics hold the path of a request")
+	}
+	if err := stop(); err != nil {
+		t.Fatalf("run() after cancel = %v, want nil", err)
+	}
+	if !strings.Contains(logs.String(), `"msg":"stopped"`) {
+		t.Errorf("logs lack the stop:\n%s", logs.String())
+	}
+}
+
+// Without ESCALE_METRICS_ADDR, nothing but the API listens.
+func TestRunServesNoMetricsByDefault(t *testing.T) {
+	logs := startAndStop(t, map[string]string{
+		config.EnvDatabaseURL: pgtest.NewDatabase(t),
+		config.EnvHTTPAddr:    freeAddr(t),
+		config.EnvMasterKey:   firstKeyHex,
+	})
+
+	if strings.Contains(logs, `"endpoint":"metrics"`) {
+		t.Errorf("a metrics listener started without %s:\n%s", config.EnvMetricsAddr, logs)
+	}
+}
+
+// A metrics port already taken stops the start, before the API serves.
+func TestRunStopsWhenTheMetricsPortIsTaken(t *testing.T) {
+	taken, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("take a port: %v", err)
+	}
+	defer func() { _ = taken.Close() }()
+	env := map[string]string{
+		config.EnvDatabaseURL: pgtest.NewDatabase(t),
+		config.EnvHTTPAddr:    freeAddr(t),
+		config.EnvMetricsAddr: taken.Addr().String(),
+		config.EnvMasterKey:   firstKeyHex,
+	}
+	var logs syncBuffer
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	err = run(ctx, func(name string) string { return env[name] }, &logs)
+
+	if err == nil || !strings.Contains(err.Error(), "for the metrics") {
+		t.Fatalf("run() = %v, want an error about the metrics listener", err)
+	}
+	if strings.Contains(logs.String(), `"msg":"listening"`) {
+		t.Errorf("an endpoint served although the metrics port was taken:\n%s", logs.String())
+	}
 }
 
 // mustKey decodes a hexadecimal test key.

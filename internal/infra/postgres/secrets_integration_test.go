@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -220,5 +221,47 @@ func TestReencryptSecretsFromSeveralInstancesAtOnce(t *testing.T) {
 	}
 	if n := countRows(t, setup, "SELECT count(*) FROM providers WHERE substr(api_key_encrypted, 1, 4) = 'new:'"); n != 50 {
 		t.Errorf("%d secrets use the current key, want 50", n)
+	}
+}
+
+// Rows of two partitions can share a physical address: each keeps its own
+// secret.
+func TestReencryptSecretsKeepsPartitionsApart(t *testing.T) {
+	pool := pgtest.NewPool(t)
+	execSQL(t, pool,
+		"CREATE TABLE webhooks (id int, region text, secret_encrypted bytea) PARTITION BY LIST (region)",
+		"CREATE TABLE webhooks_eu PARTITION OF webhooks FOR VALUES IN ('eu')",
+		"CREATE TABLE webhooks_us PARTITION OF webhooks FOR VALUES IN ('us')",
+		"INSERT INTO webhooks VALUES (1, 'eu', 'old:europe'), (2, 'us', 'old:america')",
+	)
+
+	count, err := ReencryptSecrets(context.Background(), pool, fakeResealer{})
+
+	if err != nil || count != 2 {
+		t.Fatalf("ReencryptSecrets() = %d, %v; want 2, nil", count, err)
+	}
+	webhooks := columnValues(t, pool, "SELECT id, secret_encrypted FROM webhooks")
+	if webhooks[1] != "new:europe" || webhooks[2] != "new:america" {
+		t.Errorf("webhooks = %v, want each its own secret re-encrypted", webhooks)
+	}
+}
+
+// A rotation over many secrets is sent in several batches and moves each of
+// them once.
+func TestReencryptSecretsMovesManySecrets(t *testing.T) {
+	pool := pgtest.NewPool(t)
+	rows := 2*reencryptBatchSize + 17
+	execSQL(t, pool,
+		"CREATE TABLE files (id bigint PRIMARY KEY, key_encrypted bytea NOT NULL)",
+		fmt.Sprintf("INSERT INTO files SELECT g, convert_to('old:' || g, 'UTF8') FROM generate_series(1, %d) g", rows),
+	)
+
+	count, err := ReencryptSecrets(context.Background(), pool, fakeResealer{})
+
+	if err != nil || count != rows {
+		t.Fatalf("ReencryptSecrets() = %d, %v; want %d, nil", count, err, rows)
+	}
+	if n := countRows(t, pool, "SELECT count(*) FROM files WHERE key_encrypted = convert_to('new:' || id, 'UTF8')"); n != rows {
+		t.Errorf("%d secrets moved to the new key with their own value, want %d", n, rows)
 	}
 }

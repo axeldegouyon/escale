@@ -31,7 +31,7 @@ func (e ProbeStatusStatus) Valid() bool {
 
 // FieldError defines model for FieldError.
 type FieldError struct {
-	// Field The name of the invalid field, as the client sent it.
+	// Field The invalid field: a parameter name, or the path of a body property with a dot between levels and array items by index, such as `items.2.name`; `body` for the body as a whole. A name the client chose that is not a plain identifier is shown as `*`.
 	Field string `json:"field"`
 
 	// Reason The rule the value breaks; it never quotes the value.

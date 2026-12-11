@@ -40,6 +40,7 @@ services:
       ESCALE_DATABASE_URL: postgres://escale:${ESCALE_DB_PASSWORD:?set ESCALE_DB_PASSWORD in .env}@postgres:5432/escale?sslmode=disable
       ESCALE_MASTER_KEY: ${ESCALE_MASTER_KEY:?set ESCALE_MASTER_KEY in .env, see .env.example}
       ESCALE_PREVIOUS_MASTER_KEYS: ${ESCALE_PREVIOUS_MASTER_KEYS:-}
+      ESCALE_METRICS_ADDR: ${ESCALE_METRICS_ADDR:-}
       ESCALE_LOG_LEVEL: ${ESCALE_LOG_LEVEL:-info}
     ports:
       - "127.0.0.1:8080:8080"

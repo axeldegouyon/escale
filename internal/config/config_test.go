@@ -63,11 +63,15 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if len(cfg.PreviousMasterKeys) != 0 {
 		t.Errorf("PreviousMasterKeys has %d keys, want none", len(cfg.PreviousMasterKeys))
 	}
+	if cfg.MetricsAddr != "" {
+		t.Errorf("MetricsAddr = %q, want empty: the metrics are off by default", cfg.MetricsAddr)
+	}
 }
 
 func TestLoadReadsOptionalVariables(t *testing.T) {
 	cfg, err := Load(env(validVars(map[string]string{
 		EnvHTTPAddr:           "127.0.0.1:9000",
+		EnvMetricsAddr:        "127.0.0.1:9090",
 		EnvLogLevel:           "DEBUG",
 		EnvPreviousMasterKeys: previousKeyHex + " , " + strings.ToUpper(olderKeyHex),
 	})))
@@ -79,6 +83,9 @@ func TestLoadReadsOptionalVariables(t *testing.T) {
 	}
 	if cfg.LogLevel != slog.LevelDebug {
 		t.Errorf("LogLevel = %v, want DEBUG", cfg.LogLevel)
+	}
+	if cfg.MetricsAddr != "127.0.0.1:9090" {
+		t.Errorf("MetricsAddr = %q, want 127.0.0.1:9090", cfg.MetricsAddr)
 	}
 	if len(cfg.PreviousMasterKeys) != 2 ||
 		cfg.PreviousMasterKeys[0].Reveal() != rawKey(t, previousKeyHex) ||
@@ -141,6 +148,9 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		{"listen address without port", validVars(map[string]string{EnvHTTPAddr: "localhost"}), EnvHTTPAddr},
 		{"listen address with port out of range", validVars(map[string]string{EnvHTTPAddr: ":70000"}), EnvHTTPAddr},
 		{"unknown log level", validVars(map[string]string{EnvLogLevel: "verbose"}), EnvLogLevel},
+		{"metrics address without port", validVars(map[string]string{EnvMetricsAddr: "localhost"}), EnvMetricsAddr},
+		{"metrics on the default public port", validVars(map[string]string{EnvMetricsAddr: "127.0.0.1:8080"}), EnvMetricsAddr},
+		{"metrics on the configured public port", validVars(map[string]string{EnvHTTPAddr: ":9000", EnvMetricsAddr: ":9000"}), EnvMetricsAddr},
 		{"master key too short", validVars(map[string]string{EnvMasterKey: masterKeyHex[:62]}), EnvMasterKey},
 		{"master key too long", validVars(map[string]string{EnvMasterKey: masterKeyHex + "20"}), EnvMasterKey},
 		{"master key not hexadecimal", validVars(map[string]string{EnvMasterKey: strings.Repeat("zz", 32)}), EnvMasterKey},
@@ -161,6 +171,17 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 				t.Errorf("Load() error = %q, want a *VariableError naming %s", err, tt.variable)
 			}
 		})
+	}
+}
+
+// Port 0 picks a free port for each listener, so both may ask for it.
+func TestLoadAcceptsPortZeroForBothListeners(t *testing.T) {
+	cfg, err := Load(env(validVars(map[string]string{EnvHTTPAddr: "127.0.0.1:0", EnvMetricsAddr: "127.0.0.1:0"})))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.MetricsAddr != "127.0.0.1:0" {
+		t.Errorf("MetricsAddr = %q, want 127.0.0.1:0", cfg.MetricsAddr)
 	}
 }
 

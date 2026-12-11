@@ -3,8 +3,10 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/axeldegouyon/escale/internal/domain"
@@ -121,8 +123,26 @@ func encryptedColumns(ctx context.Context, tx pgx.Tx) ([]encryptedColumn, error)
 	return columns, nil
 }
 
+// reencryptBatchSize is the number of updates sent to the server at once.
+const reencryptBatchSize = 1000
+
+// staleSecret is a sealed secret to re-encrypt, with the physical address of
+// its row: the partition it lives in and its place there.
+type staleSecret struct {
+	tableOID uint32
+	ctid     pgtype.TID
+	sealed   []byte
+}
+
 // reencryptColumn re-encrypts the values of one column that the current key
 // did not seal.
+//
+// Each row is updated by its physical address, which the server reaches
+// directly: matching on the old value would scan the table once per row, and
+// a rotation over many rows would then outlast the startup timeout. The rows
+// are locked by the SELECT, so their addresses hold until the commit; the
+// table OID keeps addresses apart across the partitions of a partitioned
+// table.
 //
 // prefix begins every value sealed with the current key. It returns the
 // number of rows updated, or an error naming the column.
@@ -132,29 +152,54 @@ func reencryptColumn(ctx context.Context, tx pgx.Tx, c encryptedColumn, prefix [
 
 	// Identifiers cannot be query parameters; they come from the catalog and
 	// are quoted by pgx.Identifier.
-	selectStale := fmt.Sprintf("SELECT %[2]s FROM %[1]s WHERE %[2]s IS NOT NULL AND substr(%[2]s, 1, $1) <> $2 FOR UPDATE", table, column)
-	update := fmt.Sprintf("UPDATE %[1]s SET %[2]s = $1 WHERE %[2]s = $2", table, column)
+	selectStale := fmt.Sprintf("SELECT tableoid, ctid, %[2]s FROM %[1]s WHERE %[2]s IS NOT NULL AND substr(%[2]s, 1, $1) <> $2 FOR UPDATE", table, column)
+	update := fmt.Sprintf("UPDATE %[1]s SET %[2]s = $1 WHERE tableoid = $2 AND ctid = $3", table, column)
 
 	rows, err := tx.Query(ctx, selectStale, len(prefix), prefix)
 	if err != nil {
 		return 0, fmt.Errorf("read the secrets of %s: %w", c, err)
 	}
-	stale, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	stale, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (staleSecret, error) {
+		var s staleSecret
+		err := row.Scan(&s.tableOID, &s.ctid, &s.sealed)
+		return s, err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("read the secrets of %s: %w", c, err)
 	}
 
 	count := 0
-	for _, sealed := range stale {
-		resealed, err := resealer.Reseal(sealed)
-		if err != nil {
-			return 0, fmt.Errorf("re-encrypt a secret of %s: %w", c, err)
+	for chunk := range slices.Chunk(stale, reencryptBatchSize) {
+		batch := &pgx.Batch{}
+		for _, s := range chunk {
+			resealed, err := resealer.Reseal(s.sealed)
+			if err != nil {
+				return 0, fmt.Errorf("re-encrypt a secret of %s: %w", c, err)
+			}
+			batch.Queue(update, []byte(resealed), s.tableOID, s.ctid)
 		}
-		tag, err := tx.Exec(ctx, update, []byte(resealed), sealed)
+		n, err := sendUpdates(ctx, tx, batch)
 		if err != nil {
-			return 0, fmt.Errorf("store a re-encrypted secret of %s: %w", c, err)
+			return 0, fmt.Errorf("store the re-encrypted secrets of %s: %w", c, err)
+		}
+		count += n
+	}
+	return count, nil
+}
+
+// sendUpdates runs a batch of updates in one round trip.
+//
+// It returns the number of rows they updated, or the first error.
+func sendUpdates(ctx context.Context, tx pgx.Tx, batch *pgx.Batch) (int, error) {
+	results := tx.SendBatch(ctx, batch)
+	count := 0
+	for range batch.Len() {
+		tag, err := results.Exec()
+		if err != nil {
+			_ = results.Close()
+			return 0, err
 		}
 		count += int(tag.RowsAffected())
 	}
-	return count, nil
+	return count, results.Close()
 }

@@ -3,6 +3,7 @@ package rest
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -129,8 +130,9 @@ func (e errorResponder) handlerError(w http.ResponseWriter, r *http.Request, err
 
 // requestError answers a request the generated code could not decode, such
 // as a malformed parameter or JSON body, with a 400, or a 413 when the body
-// is over the size limit. The decoding error is not sent back, since it may
-// quote the input.
+// is over the size limit. The decoding error may quote the input, which can
+// be personal data, so neither the answer nor the log holds its message: the
+// log names its type only.
 //
 // w and r are the response and request being served; err is the decoding error.
 func (e errorResponder) requestError(w http.ResponseWriter, r *http.Request, err error) {
@@ -139,6 +141,6 @@ func (e errorResponder) requestError(w http.ResponseWriter, r *http.Request, err
 		writeProblem(w, newProblem(http.StatusRequestEntityTooLarge, detailTooLarge))
 		return
 	}
-	e.logger.DebugContext(r.Context(), "malformed request", "error", err)
+	e.logger.DebugContext(r.Context(), "malformed request", "error_type", fmt.Sprintf("%T", err))
 	writeProblem(w, newProblem(http.StatusBadRequest, detailMalformed))
 }

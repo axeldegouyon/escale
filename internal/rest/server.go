@@ -17,8 +17,8 @@ const (
 	maxHeaderBytes    = 64 << 10
 )
 
-// NewServer returns the HTTP server of Escale, with bounded timeouts and
-// header size.
+// NewServer returns an HTTP server with Escale's bounded timeouts and header
+// size, for the API or the metrics.
 //
 // addr is the listen address, such as ":8080". handler serves every request,
 // usually a *Router. logger receives the server's own errors, such as broken

@@ -32,10 +32,13 @@ var errDatabaseDown = errors.New("dial tcp 10.0.0.5:5432: connection refused")
 func newTestRouter(t *testing.T, databaseErr error) (*Router, *bytes.Buffer) {
 	t.Helper()
 	var logs bytes.Buffer
-	router := NewRouter(Dependencies{
+	router, err := NewRouter(Dependencies{
 		Logger:   logging.New(&logs, slog.LevelDebug),
 		Database: fakeDatabase{err: databaseErr},
 	})
+	if err != nil {
+		t.Fatalf("NewRouter() error = %v", err)
+	}
 	return router, &logs
 }
 

@@ -11,6 +11,17 @@ info:
       orchestrators and load balancers.
     - Errors use the RFC 9457 problem details format
       (`application/problem+json`) and never carry internal details.
+    - Every request is validated against this contract before it is handled:
+      a parameter, body field or query parameter name outside it is refused
+      with a 422 that lists the invalid fields, and never quotes the values
+      sent. A body that is not valid JSON is a 400, a body of a media type
+      the operation does not accept a 415. A JSON body holds at most 1 MiB,
+      10,000 values and 32 levels of nested arrays and objects.
+    - Lists are paginated with a cursor. A list operation takes the `cursor`
+      and `limit` query parameters and answers an object whose `items` hold
+      the page and whose `next_cursor`, present when more items follow, is
+      the `cursor` of the next page. A cursor is opaque: pass it back as it
+      came.
     - Every route the server exposes is documented here: the server code is
       generated from this file, and CI fails on an undocumented route.
   license:
@@ -62,7 +73,34 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 components:
+  parameters:
+    PageCursor:
+      name: cursor
+      in: query
+      description: >-
+        Where the page starts: the `next_cursor` of the previous page. Leave it
+        out for the first page.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 512
+        pattern: "^[A-Za-z0-9_-]+$"
+    PageLimit:
+      name: limit
+      in: query
+      description: The most items the page holds.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
   schemas:
+    NextCursor:
+      type: string
+      maxLength: 512
+      description: >-
+        The cursor of the next page, present when more items follow; send it
+        as the `cursor` parameter to get them.
     ProbeStatus:
       type: object
       additionalProperties: false
@@ -103,7 +141,11 @@ components:
       properties:
         field:
           type: string
-          description: The name of the invalid field, as the client sent it.
+          description: >-
+            The invalid field: a parameter name, or the path of a body property
+            with a dot between levels and array items by index, such as
+            `items.2.name`; `body` for the body as a whole. A name the client
+            chose that is not a plain identifier is shown as `*`.
         reason:
           type: string
           description: The rule the value breaks; it never quotes the value.

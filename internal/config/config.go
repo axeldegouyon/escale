@@ -20,6 +20,7 @@ import (
 const (
 	EnvDatabaseURL        = "ESCALE_DATABASE_URL"
 	EnvHTTPAddr           = "ESCALE_HTTP_ADDR"
+	EnvMetricsAddr        = "ESCALE_METRICS_ADDR"
 	EnvLogLevel           = "ESCALE_LOG_LEVEL"
 	EnvMasterKey          = "ESCALE_MASTER_KEY"
 	EnvPreviousMasterKeys = "ESCALE_PREVIOUS_MASTER_KEYS"
@@ -54,6 +55,9 @@ type Config struct {
 	DatabaseURL Secret
 	// HTTPAddr is the address the HTTP server listens on, such as ":8080".
 	HTTPAddr string
+	// MetricsAddr is the address of the Prometheus metrics listener, such as
+	// "127.0.0.1:9090", or empty when the metrics are off, the default.
+	MetricsAddr string
 	// LogLevel is the minimum level written to the logs.
 	LogLevel slog.Level
 	// MasterKey encrypts the secrets Escale stores, such as LLM provider keys.
@@ -103,6 +107,16 @@ func Load(getenv func(string) string) (Config, error) {
 			problems = append(problems, &VariableError{Name: EnvHTTPAddr, Reason: err.Error()})
 		} else {
 			cfg.HTTPAddr = raw
+		}
+	}
+
+	if raw := strings.TrimSpace(getenv(EnvMetricsAddr)); raw != "" {
+		if err := validateListenAddr(raw); err != nil {
+			problems = append(problems, &VariableError{Name: EnvMetricsAddr, Reason: err.Error()})
+		} else if samePort(raw, cfg.HTTPAddr) {
+			problems = append(problems, &VariableError{Name: EnvMetricsAddr, Reason: "must use another port than " + EnvHTTPAddr + ": the metrics never share the public port"})
+		} else {
+			cfg.MetricsAddr = raw
 		}
 	}
 
@@ -162,6 +176,22 @@ func validateListenAddr(addr string) error {
 		return errors.New("must end with a port number between 0 and 65535")
 	}
 	return nil
+}
+
+// samePort reports whether two valid listen addresses use the same fixed
+// port. Port 0, which picks a free port, never clashes.
+//
+// a and b are host:port addresses. It returns true when both name the same
+// port other than 0.
+func samePort(a, b string) bool {
+	_, portA, errA := net.SplitHostPort(a)
+	_, portB, errB := net.SplitHostPort(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	numberA, errA := strconv.Atoi(portA)
+	numberB, errB := strconv.Atoi(portB)
+	return errA == nil && errB == nil && numberA != 0 && numberA == numberB
 }
 
 // parseMasterKey decodes a master key written as hexadecimal characters.

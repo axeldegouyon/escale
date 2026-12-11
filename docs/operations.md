@@ -1,0 +1,82 @@
+# Running Escale
+
+How to install, configure and maintain an Escale server. The quick start is in the [main README](../README.md); the design is in [architecture.md](architecture.md).
+
+## Install with Docker Compose
+
+Requirements: Docker with Compose v2, on a server with at least 1 vCPU and 1 GB of RAM.
+
+```sh
+git clone https://github.com/axeldegouyon/escale.git
+cd escale
+cp .env.example .env
+# In .env, set POSTGRES_PASSWORD and ESCALE_DB_PASSWORD (for example: openssl rand -hex 24)
+# and ESCALE_MASTER_KEY (openssl rand -hex 32), then back up the master key.
+docker compose up -d --build --wait
+curl http://127.0.0.1:8080/readyz
+```
+
+Docker Compose starts PostgreSQL (with pgvector) and Escale, applies the database migrations, then serves on `127.0.0.1:8080`. Before opening Escale to the Internet, put a reverse proxy that terminates TLS in front of it.
+
+Stop the stack with `docker compose down`; the data stays in the `postgres-data` volume.
+
+## Configuration
+
+Escale reads its configuration from environment variables and checks all of them at startup: a missing or invalid variable stops it with a message that names the variable.
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `ESCALE_DATABASE_URL` | Yes | | PostgreSQL connection URL, such as `postgres://escale:PASSWORD@db:5432/escale`. It is never written to the logs. |
+| `ESCALE_MASTER_KEY` | Yes | | Key that encrypts the secrets Escale stores: 64 hexadecimal characters, generated with `openssl rand -hex 32`. See [Master key](#master-key). |
+| `ESCALE_PREVIOUS_MASTER_KEYS` | No | | Only while replacing the master key: the keys it replaced, comma-separated. |
+| `ESCALE_HTTP_ADDR` | No | `:8080` | Address the HTTP server listens on. |
+| `ESCALE_METRICS_ADDR` | No | off | Address of the Prometheus metrics listener, such as `127.0.0.1:9090`, on another port than the API. See [Metrics](#metrics). |
+| `ESCALE_LOG_LEVEL` | No | `info` | Minimum log level: `debug`, `info`, `warn` or `error`. |
+
+With Docker Compose, set the variables of [`.env.example`](../.env.example) in `.env` instead; Compose builds `ESCALE_DATABASE_URL` from them.
+
+## Master key
+
+Escale encrypts every secret it stores, such as LLM provider keys and mail server passwords, with AES-256-GCM, under a key derived from `ESCALE_MASTER_KEY`. The database only holds ciphertext, so a copy of the database does not reveal the secrets.
+
+- **Back up the master key apart from the database backups.** Without it, the stored secrets cannot be read and must be entered again; stored next to a backup, it would unlock it.
+- **Keep it out of version control**, like the passwords. Escale never writes it to the logs.
+
+To replace the master key, for example when someone who knew it leaves:
+
+1. Generate a new key with `openssl rand -hex 32`.
+2. Set the new key as `ESCALE_MASTER_KEY`, and the old one as `ESCALE_PREVIOUS_MASTER_KEYS`.
+3. Restart Escale. Before it serves traffic, it re-encrypts every stored secret with the new key, then logs that the previous keys can be removed. With several instances, stop them all before starting them with the new configuration: an instance still on the old key alone cannot read what the new key encrypted.
+4. Remove `ESCALE_PREVIOUS_MASTER_KEYS` and restart.
+5. Keep the old key as long as the database backups made before the change: restoring one needs it back in `ESCALE_PREVIOUS_MASTER_KEYS`.
+
+Replacing the key does not change the secrets themselves. If the old key may have leaked together with a copy of the database, also replace the secrets at their source, such as the LLM provider keys.
+
+If Escale finds a stored secret encrypted with a key it does not have, it refuses to start and names the variable to set, instead of running with secrets it cannot read.
+
+## Metrics
+
+Escale can export [Prometheus](https://prometheus.io/) metrics: requests by method, route and status with their duration, the database connection pool, memory, CPU and goroutines, and the running version. They are off by default. Set `ESCALE_METRICS_ADDR` to turn them on: Escale then serves `GET /metrics` on that address only, never on the public port.
+
+The metrics endpoint has no authentication, so bind it to a private address, such as `127.0.0.1:9090` or an internal network, never to the Internet. Its labels hold route patterns, never request paths, so the metrics carry no personal data.
+
+With Docker Compose, set `ESCALE_METRICS_ADDR=:9090` in `.env`: a Prometheus server on the same Docker network can then scrape `escale:9090`, and the port stays unpublished on the host.
+
+## Health probes
+
+`GET /healthz` answers 200 while the process runs; `GET /readyz` answers 503 when the database is unreachable. Every response carries an `X-Request-ID` header, also written in the JSON logs.
+
+## Using your own PostgreSQL
+
+Escale needs PostgreSQL 16 or later with the [pgvector](https://github.com/pgvector/pgvector) extension. Escale's role needs no superuser rights, but pgvector is not a trusted extension, so a superuser creates it once:
+
+```sql
+CREATE ROLE escale LOGIN PASSWORD 'change-me';
+CREATE DATABASE escale OWNER escale;
+\connect escale
+CREATE EXTENSION vector;
+```
+
+Escale then creates and upgrades its own tables at startup. When several instances start together, one applies the migrations while the others wait.
+
+To run the binary without Docker, set `ESCALE_DATABASE_URL` to that database and `ESCALE_MASTER_KEY`, then start `escale` (or `make run` from a clone).

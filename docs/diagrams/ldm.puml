@@ -1,0 +1,627 @@
+@startuml ldm
+' Escale: logical data model, with PostgreSQL types; docs/database.md explains it.
+' Each story's migration (migrations/) creates its tables from this model.
+' * marks a mandatory attribute; PK, FK and UK mark keys.
+' The authorship keys (created_by, updated_by, actor_*, author_staff_id,
+' requested_by_api_key_id) are listed but not drawn, so lines stay readable.
+
+hide circle
+hide empty members
+skinparam linetype polyline
+skinparam shadowing false
+skinparam nodesep 40
+skinparam ranksep 60
+skinparam defaultFontSize 12
+skinparam packageFontSize 14
+skinparam packageStyle rectangle
+skinparam ArrowColor #546E7A
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #546E7A
+  StereotypeFontColor #37474F
+}
+
+title Escale: logical data model
+
+package "Identity  (US-08 to US-12)" #E3F2FD {
+  entity staff_users {
+    * id : uuid <<PK>>
+    --
+    * email : email_address <<UK>>
+    * name : text
+    * role : text
+    * language : language_code
+    password_hash : text
+    * active : boolean
+    * failed_logins : integer
+    locked_until : timestamptz
+    totp_secret_encrypted : bytea
+    totp_enabled_at : timestamptz
+    password_changed_at : timestamptz
+    last_login_at : timestamptz
+    * created_at : timestamptz
+    * updated_at : timestamptz
+  }
+  entity staff_recovery_codes {
+    * id : uuid <<PK>>
+    --
+    * staff_id : uuid <<FK>>
+    * code_hash : bytea
+    used_at : timestamptz
+    * created_at : timestamptz
+  }
+  entity customers {
+    * id : uuid <<PK>>
+    --
+    external_id : text <<UK>>
+    email : email_address
+    name : text
+    * language : language_code
+    * created_at : timestamptz
+    * updated_at : timestamptz
+    * last_seen_at : timestamptz
+  }
+  entity sessions {
+    * id : uuid <<PK>>
+    --
+    staff_id : uuid <<FK>>
+    customer_id : uuid <<FK>>
+    * refresh_token_hash : bytea <<UK>>
+    * family_id : uuid
+    * expires_at : timestamptz
+    last_used_at : timestamptz
+    revoked_at : timestamptz
+    * created_at : timestamptz
+  }
+  entity api_keys {
+    * id : uuid <<PK>>
+    --
+    * name : text
+    * prefix : text <<UK>>
+    * key_hash : bytea <<UK>>
+    * scopes : text[]
+    created_by : uuid <<FK>>
+    expires_at : timestamptz
+    last_used_at : timestamptz
+    revoked_at : timestamptz
+    * created_at : timestamptz
+  }
+  entity one_time_tokens {
+    * id : uuid <<PK>>
+    --
+    * purpose : text
+    * token_hash : bytea <<UK>>
+    staff_id : uuid <<FK>>
+    subscription_id : uuid <<FK>>
+    * expires_at : timestamptz
+    used_at : timestamptz
+    * created_at : timestamptz
+  }
+}
+
+package "Settings  (US-43, US-44)" #F3E5F5 {
+  entity settings {
+    * id : boolean <<PK>>
+    --
+    * instance_name : text
+    public_base_url : text
+    * default_language : language_code
+    * languages : languagecode[]
+    * cors_allowed_origins : text[]
+    * ticket_number_prefix : text
+    assistant_system_prompt : text
+    * answer_score_threshold : real
+    * ai_ticket_replies_enabled : boolean
+    * ai_ticket_reply_threshold : real
+    * attachments_to_ai : boolean
+    * attachment_max_bytes : bigint
+    * chat_history_enabled : boolean
+    * chat_history_days : integer
+    * ticket_retention_months : integer
+    llm_monthly_budget_micros : bigint
+    sla_first_response_minutes : integer
+    sla_resolution_minutes : integer
+    * captcha_provider : text
+    captcha_site_key : text
+    captcha_secret_encrypted : bytea
+    updated_by : uuid <<FK>>
+    * updated_at : timestamptz
+  }
+  entity email_settings {
+    * id : boolean <<PK>>
+    --
+    from_address : email_address
+    from_name : text
+    smtp_host : text
+    smtp_port : integer
+    * smtp_tls : text
+    smtp_username : text
+    smtp_password_encrypted : bytea
+    * inbound_mode : text
+    imap_host : text
+    imap_port : integer
+    imap_username : text
+    imap_password_encrypted : bytea
+    inbound_webhook_secret_encrypted : bytea
+    dns_check : jsonb
+    dns_checked_at : timestamptz
+    updated_by : uuid <<FK>>
+    * updated_at : timestamptz
+  }
+  entity host_settings {
+    * id : boolean <<PK>>
+    --
+    * token_algorithm : text
+    token_secret_encrypted : bytea
+    token_public_key : text
+    token_issuer : text
+    token_audience : text
+    context_endpoint_url : text
+    request_signing_secret_encrypted : bytea
+    updated_by : uuid <<FK>>
+    * updated_at : timestamptz
+  }
+  entity theme_settings {
+    * id : boolean <<PK>>
+    --
+    logo_storage_key : text
+    * colors : jsonb
+    font : text
+    * default_mode : text
+    updated_by : uuid <<FK>>
+    * updated_at : timestamptz
+  }
+}
+
+package "LLM access  (US-07, US-13, US-14)" #EDE7F6 {
+  entity llm_providers {
+    * id : uuid <<PK>>
+    --
+    * name : text <<UK>>
+    * kind : text
+    * base_url : text
+    api_style : text
+    api_key_encrypted : bytea
+    dpa_url : text
+    capabilities : jsonb
+    tested_at : timestamptz
+    * created_at : timestamptz
+    * updated_at : timestamptz
+  }
+  entity llm_task_models {
+    * task : text <<PK>>
+    --
+    * provider_id : uuid <<FK>>
+    * model : text
+    fallback_provider_id : uuid <<FK>>
+    fallback_model : text
+    * updated_at : timestamptz
+  }
+  entity llm_usage_daily {
+    * day : date <<PK>>
+    * task : text <<PK>>
+    * provider : text <<PK>>
+    * model : text <<PK>>
+    --
+    * calls : bigint
+    * failed_calls : bigint
+    * input_tokens : bigint
+    * output_tokens : bigint
+    * cost_micros : bigint
+  }
+}
+
+package "Knowledge  (US-15, US-16, US-50)" #E8F5E9 {
+  entity articles {
+    * id : uuid <<PK>>
+    --
+    external_ref : text <<UK>>
+    * status : text
+    * tags : text[]
+    created_by : uuid <<FK>>
+    updated_by : uuid <<FK>>
+    published_at : timestamptz
+    * created_at : timestamptz
+    * updated_at : timestamptz
+  }
+  entity article_translations {
+    * article_id : uuid <<PK, FK>>
+    * language : language_code <<PK>>
+    --
+    * title : text
+    * body_markdown : text
+    * updated_at : timestamptz
+  }
+  entity knowledge_chunks {
+    * id : uuid <<PK>>
+    --
+    * article_id : uuid <<FK>>
+    * language : language_code <<FK>>
+    * position : integer
+    heading : text
+    * content : text
+    * content_hash : bytea
+    * ts_config : regconfig
+    search : tsvector <<derived>>
+    * created_at : timestamptz
+  }
+  entity embedding_indexes {
+    * id : uuid <<PK>>
+    --
+    provider_id : uuid <<FK>>
+    * model : text
+    * dimensions : integer
+    * status : text
+    * created_at : timestamptz
+    activated_at : timestamptz
+  }
+  entity chunk_embeddings {
+    * chunk_id : uuid <<PK, FK>>
+    * index_id : uuid <<PK, FK>>
+    --
+    * embedding : vector
+  }
+  entity unanswered_questions {
+    * id : uuid <<PK>>
+    --
+    * language : language_code
+    * question : text
+    best_score : real
+    index_id : uuid <<FK>>
+    embedding : vector
+    answered_by_article_id : uuid <<FK>>
+    * created_at : timestamptz
+  }
+}
+
+package "Assistant chat  (US-17 to US-22)" #E0F7FA {
+  entity chats {
+    * id : uuid <<PK>>
+    --
+    * customer_id : uuid <<FK>>
+    * language : language_code
+    * created_at : timestamptz
+    * last_message_at : timestamptz
+    ended_at : timestamptz
+    expires_at : timestamptz
+  }
+  entity chat_messages {
+    * id : uuid <<PK>>
+    --
+    * chat_id : uuid <<FK>>
+    * role : text
+    * body : text
+    sources : jsonb
+    score : real
+    model : text
+    detection : jsonb
+    * flags : text[]
+    * created_at : timestamptz
+  }
+  entity host_tools {
+    * id : uuid <<PK>>
+    --
+    * name : text <<UK>>
+    * description : text
+    * input_schema : jsonb
+    * output_schema : jsonb
+    * endpoint_url : text
+    * active : boolean
+    * created_at : timestamptz
+    * updated_at : timestamptz
+  }
+}
+
+package "Tickets  (US-23 to US-32, US-49)" #FFF8E1 {
+  entity ticket_categories {
+    * id : uuid <<PK>>
+    --
+    * key : text <<UK>>
+    * labels : jsonb
+    * sensitive : boolean
+    detection_hint : text
+    * position : integer
+    * active : boolean
+    * created_at : timestamptz
+  }
+  entity tickets {
+    * id : uuid <<PK>>
+    --
+    * number : bigint <<UK>>
+    customer_id : uuid <<FK>>
+    * category_id : uuid <<FK>>
+    * status : text
+    subject : text
+    * language : language_code
+    * channel : text
+    assignee_id : uuid <<FK>>
+    source_chat_id : uuid <<FK>>
+    previous_ticket_id : uuid <<FK>>
+    merged_into_id : uuid <<FK>>
+    last_reply_by : text
+    waiting_since : timestamptz
+    first_response_at : timestamptz
+    first_response_due_at : timestamptz
+    resolution_due_at : timestamptz
+    sla_alerted_at : timestamptz
+    solved_at : timestamptz
+    closed_at : timestamptz
+    erased_at : timestamptz
+    subject_search : tsvector <<derived>>
+    * created_at : timestamptz
+    * updated_at : timestamptz
+  }
+  entity ticket_messages {
+    * id : uuid <<PK>>
+    --
+    * ticket_id : uuid <<FK>>
+    * author_kind : text
+    author_staff_id : uuid <<FK>>
+    * visibility : text
+    * origin : text
+    * body : text
+    ai_confidence : real
+    ai_sources : jsonb
+    email_message_id : text <<UK>>
+    body_search : tsvector <<derived>>
+    * created_at : timestamptz
+  }
+  entity ticket_events {
+    * id : uuid <<PK>>
+    --
+    * ticket_id : uuid <<FK>>
+    * kind : text
+    * actor_kind : text
+    actor_staff_id : uuid <<FK>>
+    actor_api_key_id : uuid <<FK>>
+    * data : jsonb
+    * created_at : timestamptz
+  }
+  entity attachments {
+    * id : uuid <<PK>>
+    --
+    ticket_id : uuid <<FK>>
+    message_id : uuid <<FK>>
+    customer_id : uuid <<FK>>
+    staff_id : uuid <<FK>>
+    * file_name : text
+    * media_type : text
+    * size_bytes : bigint
+    * sha256 : bytea
+    * storage_key : text <<UK>>
+    * key_encrypted : bytea
+    * scan_status : text
+    * created_at : timestamptz
+  }
+  entity ratings {
+    * id : uuid <<PK>>
+    --
+    chat_message_id : uuid <<FK, UK>>
+    ticket_id : uuid <<FK, UK>>
+    * helpful : boolean
+    comment : text
+    * created_at : timestamptz
+  }
+  entity saved_replies {
+    * id : uuid <<PK>>
+    --
+    * title : text
+    * body : text
+    * language : language_code
+    created_by : uuid <<FK>>
+    * created_at : timestamptz
+    * updated_at : timestamptz
+  }
+}
+
+package "Announcements  (US-37 to US-39)" #FCE4EC {
+  entity announcements {
+    * id : uuid <<PK>>
+    --
+    * kind : text
+    status : text
+    * pinned : boolean
+    * affected_parts : text[]
+    started_at : timestamptz
+    resolved_at : timestamptz
+    published_at : timestamptz
+    created_by : uuid <<FK>>
+    * created_at : timestamptz
+    * updated_at : timestamptz
+  }
+  entity announcement_translations {
+    * announcement_id : uuid <<PK, FK>>
+    * language : language_code <<PK>>
+    --
+    * title : text
+    * body_markdown : text
+  }
+  entity announcement_updates {
+    * id : uuid <<PK>>
+    --
+    * announcement_id : uuid <<FK>>
+    * status : text
+    created_by : uuid <<FK>>
+    * created_at : timestamptz
+  }
+  entity announcement_update_translations {
+    * update_id : uuid <<PK, FK>>
+    * language : language_code <<PK>>
+    --
+    * body : text
+  }
+  entity announcement_subscriptions {
+    * id : uuid <<PK>>
+    --
+    * email : email_address <<UK>>
+    * language : language_code
+    confirmed_at : timestamptz
+    * created_at : timestamptz
+  }
+}
+
+package "Email and webhooks  (US-11, US-33 to US-36, US-45)" #FFF3E0 {
+  entity contact_requests {
+    * id : uuid <<PK>>
+    --
+    * email : email_address
+    * language : language_code
+    * message : text
+    source_chat_id : uuid <<FK>>
+    * created_at : timestamptz
+    sent_at : timestamptz
+  }
+  entity email_messages {
+    * id : uuid <<PK>>
+    --
+    * kind : text
+    * status : text
+    recipient_customer_id : uuid <<FK>>
+    recipient_staff_id : uuid <<FK>>
+    recipient_address : email_address
+    * language : language_code
+    ticket_id : uuid <<FK>>
+    announcement_id : uuid <<FK>>
+    contact_request_id : uuid <<FK>>
+    * attempts : integer
+    provider_message_id : text
+    last_error : text
+    * created_at : timestamptz
+    sent_at : timestamptz
+    failed_at : timestamptz
+  }
+  entity inbound_emails {
+    * id : uuid <<PK>>
+    --
+    * message_id : text <<UK>>
+    * from_address : email_address
+    ticket_id : uuid <<FK>>
+    * status : text
+    reason : text
+    spf : text
+    dkim : text
+    subject : text
+    body : text
+    * received_at : timestamptz
+  }
+  entity webhook_endpoints {
+    * id : uuid <<PK>>
+    --
+    * url : text
+    * secret_encrypted : bytea
+    * events : text[]
+    * active : boolean
+    created_by : uuid <<FK>>
+    * created_at : timestamptz
+    * updated_at : timestamptz
+  }
+  entity webhook_deliveries {
+    * id : uuid <<PK>>
+    --
+    * endpoint_id : uuid <<FK>>
+    * event : text
+    * payload : jsonb
+    * status : text
+    * attempts : integer
+    last_status_code : integer
+    last_error : text
+    * created_at : timestamptz
+    delivered_at : timestamptz
+  }
+}
+
+package "Audit, privacy and platform  (US-06, US-46, US-48, US-50)" #ECEFF1 {
+  entity audit_log {
+    * id : uuid <<PK>>
+    --
+    * actor_kind : text
+    actor_staff_id : uuid <<FK>>
+    actor_api_key_id : uuid <<FK>>
+    * actor_label : text
+    * action : text
+    target_kind : text
+    target_id : uuid
+    changes : jsonb
+    * created_at : timestamptz
+  }
+  entity privacy_requests {
+    * id : uuid <<PK>>
+    --
+    * kind : text
+    * status : text
+    customer_id : uuid <<FK>>
+    requested_by_api_key_id : uuid <<FK>>
+    archive_storage_key : text
+    archive_key_encrypted : bytea
+    archive_expires_at : timestamptz
+    * created_at : timestamptz
+    completed_at : timestamptz
+  }
+  entity jobs {
+    * id : uuid <<PK>>
+    --
+    * kind : text
+    * payload : jsonb
+    * status : text
+    * run_at : timestamptz
+    * attempts : integer
+    * max_attempts : integer
+    dedupe_key : text
+    locked_until : timestamptz
+    last_error : text
+    * created_at : timestamptz
+    * updated_at : timestamptz
+  }
+  entity report_counters {
+    * day : date <<PK>>
+    * metric : text <<PK>>
+    * dimension : text <<PK>>
+    --
+    * value : bigint
+  }
+}
+
+staff_users ||--o{ staff_recovery_codes : staff_id
+staff_users |o--o{ sessions : staff_id
+customers |o--o{ sessions : customer_id
+llm_providers ||--o{ llm_task_models : provider_id
+llm_providers |o--o{ llm_task_models : fallback_provider_id
+articles ||--o{ article_translations : article_id
+article_translations ||--o{ knowledge_chunks : article_id, language
+llm_providers |o--o{ embedding_indexes : provider_id
+knowledge_chunks ||--o{ chunk_embeddings : chunk_id
+embedding_indexes ||--o{ chunk_embeddings : index_id
+embedding_indexes |o--o{ unanswered_questions : index_id
+articles |o--o{ unanswered_questions : answered_by_article_id
+customers ||--o{ chats : customer_id
+chats ||--o{ chat_messages : chat_id
+customers |o--o{ tickets : customer_id
+ticket_categories ||--o{ tickets : category_id
+staff_users |o--o{ tickets : assignee_id
+chats |o--o{ tickets : source_chat_id
+tickets |o--o{ tickets : previous_ticket_id
+tickets |o--o{ tickets : merged_into_id
+tickets ||--o{ ticket_messages : ticket_id
+tickets ||--o{ ticket_events : ticket_id
+announcements ||--o{ announcement_translations : announcement_id
+tickets |o--o{ attachments : ticket_id
+ticket_messages |o--o{ attachments : message_id
+customers |o--o{ attachments : customer_id
+staff_users |o--o{ attachments : staff_id
+chat_messages |o--o| ratings : chat_message_id
+tickets |o--o| ratings : ticket_id
+announcements ||--o{ announcement_updates : announcement_id
+announcement_updates ||--o{ announcement_update_translations : update_id
+staff_users |o--o{ one_time_tokens : staff_id
+chats |o--o{ contact_requests : source_chat_id
+contact_requests |o--o{ email_messages : contact_request_id
+announcement_subscriptions |o--o{ one_time_tokens : subscription_id
+customers |o--o{ email_messages : recipient_customer_id
+staff_users |o--o{ email_messages : recipient_staff_id
+tickets |o--o{ email_messages : ticket_id
+announcements |o--o{ email_messages : announcement_id
+tickets |o--o{ inbound_emails : ticket_id
+webhook_endpoints ||--o{ webhook_deliveries : endpoint_id
+customers |o--o{ privacy_requests : customer_id
+
+@enduml

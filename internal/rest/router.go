@@ -1,9 +1,12 @@
 package rest
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
+
+	"github.com/axeldegouyon/escale/api"
 )
 
 // Details of the answers to requests that match no route.
@@ -19,6 +22,9 @@ type Dependencies struct {
 	Logger *slog.Logger
 	// Database is checked by the readiness probe.
 	Database Pinger
+	// RequestMetrics, when set, records every request for the metrics. It
+	// is nil when the metrics are off.
+	RequestMetrics RequestObserver
 }
 
 // Router is the HTTP entry point of Escale: the middleware chain around every
@@ -30,33 +36,42 @@ type Router struct {
 
 // NewRouter builds the router. Every route comes from the code generated from
 // api/openapi.yaml, and Routes lists them, so a test can prove that no route
-// is left undocumented.
+// is left undocumented. Every request is validated against the operation of
+// its route in that same contract before its handler runs.
 //
-// deps are the collaborators of the handlers. It returns the router.
-func NewRouter(deps Dependencies) *Router {
+// deps are the collaborators of the handlers. It returns the router, or an
+// error when the contract does not load or lacks the operation of a route.
+func NewRouter(deps Dependencies) (*Router, error) {
+	validator, err := newRequestValidator(api.OpenAPI, deps.Logger)
+	if err != nil {
+		return nil, err
+	}
 	errs := errorResponder{logger: deps.Logger}
-	api := &API{
+	operations := &API{
 		HealthHandler: NewHealthHandler(deps.Database, deps.Logger),
 	}
 
-	routes := &routeTable{ServeMux: http.NewServeMux()}
+	routes := &routeTable{ServeMux: http.NewServeMux(), validator: validator}
 	HandlerWithOptions(
-		NewStrictHandlerWithOptions(api, nil, StrictHTTPServerOptions{
+		NewStrictHandlerWithOptions(operations, nil, StrictHTTPServerOptions{
 			RequestErrorHandlerFunc:  errs.requestError,
 			ResponseErrorHandlerFunc: errs.handlerError,
 		}),
 		StdHTTPServerOptions{BaseRouter: routes, ErrorHandlerFunc: errs.requestError},
 	)
 
+	middlewares := []func(http.Handler) http.Handler{withRequestID, logRequests(deps.Logger)}
+	if deps.RequestMetrics != nil {
+		middlewares = append(middlewares, measureRequests(deps.RequestMetrics))
+	}
+	middlewares = append(middlewares, recoverPanics(deps.Logger), setSecurityHeaders, limitBody(defaultMaxBodyBytes))
+
+	if err := errors.Join(routes.errs...); err != nil {
+		return nil, err
+	}
 	rt := &Router{routes: routes}
-	rt.handler = chain(http.HandlerFunc(rt.dispatch),
-		withRequestID,
-		logRequests(deps.Logger),
-		recoverPanics(deps.Logger),
-		setSecurityHeaders,
-		limitBody(defaultMaxBodyBytes),
-	)
-	return rt
+	rt.handler = chain(http.HandlerFunc(rt.dispatch), middlewares...)
+	return rt, nil
 }
 
 // ServeHTTP serves one request through the middleware chain.
@@ -95,23 +110,34 @@ func (rt *Router) dispatch(w http.ResponseWriter, r *http.Request) {
 	writeProblem(w, newProblem(http.StatusNotFound, detailNoRoute))
 }
 
-// routeTable is the mux the generated code registers the routes on. It
-// remembers every pattern registered.
+// routeTable is the mux the generated code registers the routes on. It puts
+// the request validation in front of every route and remembers every pattern
+// registered.
 type routeTable struct {
 	*http.ServeMux
-	patterns []string
+	validator *requestValidator
+	patterns  []string
+	// errs are the routes that could not be registered, reported by NewRouter.
+	errs []error
 }
 
-// HandleFunc registers handler for pattern and records the pattern.
+// HandleFunc registers handler for pattern, behind the validation of its
+// operation, and records the pattern.
 func (t *routeTable) HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request)) {
-	t.patterns = append(t.patterns, pattern)
-	t.ServeMux.HandleFunc(pattern, handler)
+	t.Handle(pattern, http.HandlerFunc(handler))
 }
 
-// Handle registers handler for pattern and records the pattern.
+// Handle registers handler for pattern, behind the validation of its
+// operation, and records the pattern. A pattern without an operation in the
+// contract is not registered: it is recorded in errs instead.
 func (t *routeTable) Handle(pattern string, handler http.Handler) {
+	validated, err := t.validator.wrap(pattern, handler)
+	if err != nil {
+		t.errs = append(t.errs, err)
+		return
+	}
 	t.patterns = append(t.patterns, pattern)
-	t.ServeMux.Handle(pattern, handler)
+	t.ServeMux.Handle(pattern, validated)
 }
 
 // statusProbe is a response writer that keeps the headers and status written

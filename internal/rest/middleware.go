@@ -18,6 +18,37 @@ const requestIDHeader = "X-Request-ID"
 // maxRequestIDLength bounds the length of an incoming request ID.
 const maxRequestIDLength = 64
 
+// unmatchedRoute stands for the route of a request that matched none.
+const unmatchedRoute = "unmatched"
+
+// otherMethod stands for any request method outside standardMethods in the metrics.
+const otherMethod = "OTHER"
+
+// standardMethods are the request methods the metrics record as they are.
+// Any other method counts as otherMethod, so that a client cannot create new
+// metric series at will.
+var standardMethods = map[string]bool{
+	http.MethodGet: true, http.MethodHead: true, http.MethodPost: true, http.MethodPut: true,
+	http.MethodPatch: true, http.MethodDelete: true, http.MethodOptions: true,
+}
+
+// RequestObserver records the outcome of every request, for the metrics.
+type RequestObserver interface {
+	// ObserveRequest records one request: its method, one of the standard
+	// methods or "OTHER"; its route pattern, such as "GET /healthz", or
+	// "unmatched"; the status sent; and how long it took.
+	ObserveRequest(method, route string, status int, duration time.Duration)
+}
+
+// representationHeaders describe the response body a handler meant to send.
+// They are dropped before a panic is answered with a problem document, which
+// they would misdescribe: a Content-Length would cut it short, and a
+// Content-Disposition would turn it into a download.
+var representationHeaders = []string{
+	"Content-Length", "Content-Encoding", "Content-Disposition", "Content-Range",
+	"Content-Language", "ETag", "Last-Modified",
+}
+
 // defaultMaxBodyBytes bounds every request body. Routes that accept larger
 // bodies, such as attachment uploads (US-27), will get their own limit.
 const defaultMaxBodyBytes = 1 << 20
@@ -76,17 +107,11 @@ func logRequests(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
-			recorder := &responseRecorder{ResponseWriter: w}
+			recorder := recorderFor(w)
 			defer func() {
-				// The router stores the matched pattern on the request it
-				// receives, which is this one: no middleware below replaces it.
-				route := r.Pattern
-				if route == "" {
-					route = "unmatched"
-				}
 				logger.LogAttrs(r.Context(), slog.LevelInfo, "request",
 					slog.String("method", r.Method),
-					slog.String("route", route),
+					slog.String("route", routeOf(r)),
 					slog.Int("status", recorder.status()),
 					slog.Int64("bytes", recorder.bytes),
 					slog.Float64("duration_ms", float64(time.Since(start).Microseconds())/1000),
@@ -95,6 +120,40 @@ func logRequests(logger *slog.Logger) func(http.Handler) http.Handler {
 			next.ServeHTTP(recorder, r)
 		})
 	}
+}
+
+// measureRequests reports every request to observer once it is answered,
+// even when the response is aborted. Like the access log, it reports the
+// route pattern, never the path, and it reports unusual methods as "OTHER":
+// every label value comes from a short, fixed list.
+//
+// observer records the requests. It returns the middleware.
+func measureRequests(observer RequestObserver) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			recorder := recorderFor(w)
+			defer func() {
+				method := r.Method
+				if !standardMethods[method] {
+					method = otherMethod
+				}
+				observer.ObserveRequest(method, routeOf(r), recorder.status(), time.Since(start))
+			}()
+			next.ServeHTTP(recorder, r)
+		})
+	}
+}
+
+// routeOf returns the route pattern the router matched for r, such as
+// "GET /healthz", or "unmatched". The router stores the pattern on the
+// request it receives; it is r itself as long as no middleware between them
+// replaces the request, which none does.
+func routeOf(r *http.Request) string {
+	if r.Pattern == "" {
+		return unmatchedRoute
+	}
+	return r.Pattern
 }
 
 // recoverPanics turns a panic in a handler into a 500 problem response and an
@@ -106,7 +165,7 @@ func logRequests(logger *slog.Logger) func(http.Handler) http.Handler {
 func recoverPanics(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			recorder := &responseRecorder{ResponseWriter: w}
+			recorder := recorderFor(w)
 			defer func() {
 				recovered := recover()
 				if recovered == nil {
@@ -118,6 +177,10 @@ func recoverPanics(logger *slog.Logger) func(http.Handler) http.Handler {
 				logger.ErrorContext(r.Context(), "handler panicked",
 					"panic", fmt.Sprint(recovered), "stack", string(debug.Stack()))
 				if !recorder.wroteHeader() {
+					header := recorder.Header()
+					for _, name := range representationHeaders {
+						header.Del(name)
+					}
 					writeProblem(recorder, newProblem(http.StatusInternalServerError, detailInternal))
 					return
 				}
@@ -200,6 +263,19 @@ func (r *responseRecorder) Flush() {
 // Unwrap returns the underlying writer, for http.ResponseController.
 func (r *responseRecorder) Unwrap() http.ResponseWriter {
 	return r.ResponseWriter
+}
+
+// recorderFor returns the recorder an outer middleware already put around w,
+// or a new one: the access log, the metrics and the panic recovery all read
+// the same record of a response, made once.
+//
+// w is the response writer a middleware received. It returns the recorder
+// to pass on.
+func recorderFor(w http.ResponseWriter) *responseRecorder {
+	if recorder, ok := w.(*responseRecorder); ok {
+		return recorder
+	}
+	return &responseRecorder{ResponseWriter: w}
 }
 
 // wroteHeader reports whether the status line has been sent.
