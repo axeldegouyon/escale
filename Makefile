@@ -30,11 +30,11 @@ lint: ## Run the linters and the format checks
 vuln: ## Scan the code and its dependencies for known vulnerabilities
 	$(GOVULNCHECK) ./...
 
-generate: ## Regenerate the server code from api/openapi.yaml
+generate: ## Regenerate the server code from api/openapi.yaml and the SQL queries
 	$(GO) generate ./...
 
-check-generated: generate ## Fail when the committed generated code does not match api/openapi.yaml
-	@git diff --exit-code --stat -- '*.gen.go' || { echo "Generated code is out of date: run make generate and commit the result."; exit 1; }
+check-generated: generate ## Fail when the committed generated code does not match api/openapi.yaml or the SQL queries
+	@git diff --exit-code --stat -- '*.gen.go' internal/infra/postgres/queries || { echo "Generated code is out of date: run make generate and commit the result."; exit 1; }
 
 docker: ## Build the container image escale:$(VERSION)
 	docker build --build-arg VERSION=$(VERSION) -t escale:$(VERSION) .

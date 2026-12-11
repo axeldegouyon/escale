@@ -26,8 +26,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/axeldegouyon/escale/internal/app/jobs"
 	"github.com/axeldegouyon/escale/internal/config"
+	"github.com/axeldegouyon/escale/internal/domain"
 	"github.com/axeldegouyon/escale/internal/infra/aesgcm"
+	"github.com/axeldegouyon/escale/internal/infra/clock"
 	"github.com/axeldegouyon/escale/internal/infra/postgres"
 	"github.com/axeldegouyon/escale/internal/infra/prom"
 	"github.com/axeldegouyon/escale/internal/logging"
@@ -90,6 +93,12 @@ func run(ctx context.Context, getenv func(string) string, logOutput io.Writer) e
 		return err
 	}
 
+	jobQueue := postgres.NewJobQueue(pool, clock.System{})
+	runner, err := jobs.NewRunner(jobQueue, jobHandlers(), logger, jobs.Options{})
+	if err != nil {
+		return fmt.Errorf("build the job runner: %w", err)
+	}
+
 	deps := rest.Dependencies{Logger: logger, Database: pool}
 	var metricsServer *http.Server
 	if cfg.MetricsAddr != "" {
@@ -105,7 +114,25 @@ func run(ctx context.Context, getenv func(string) string, logOutput io.Writer) e
 	if metricsServer != nil {
 		endpoints = append(endpoints, endpoint{name: "metrics", server: metricsServer})
 	}
-	return serve(ctx, logger, endpoints...)
+
+	// The jobs stop with the servers, including when a server fails.
+	jobsCtx, stopJobs := context.WithCancel(ctx)
+	jobsDone := make(chan struct{})
+	go func() {
+		defer close(jobsDone)
+		runner.Run(jobsCtx)
+	}()
+	err = serve(ctx, logger, endpoints...)
+	stopJobs()
+	<-jobsDone
+	return err
+}
+
+// jobHandlers returns the handler of each background job kind. The modules
+// add theirs as their stories land: emails (US-33), embeddings (US-16),
+// webhooks (US-45), retention (US-47).
+func jobHandlers() map[domain.JobKind]jobs.Handler {
+	return map[domain.JobKind]jobs.Handler{}
 }
 
 // reencryptSecrets moves the stored secrets sealed with a previous master

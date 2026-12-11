@@ -23,13 +23,18 @@ make test              # unit tests
 make test-integration  # unit and integration tests, against PostgreSQL in Docker
 make lint              # linters and format checks
 make vuln              # known vulnerabilities in the code and its dependencies
-make generate          # regenerate the server code after editing api/openapi.yaml
+make generate          # regenerate the server code (api/openapi.yaml) and the typed SQL (sqlc)
 make build             # build bin/escale
 make up                # start Escale and PostgreSQL with Docker Compose
 make diagrams          # render docs/diagrams into docs/images
 ```
 
 To run the binary directly, set `ESCALE_DATABASE_URL` to a PostgreSQL database prepared as described in [Using your own PostgreSQL](docs/operations.md#using-your-own-postgresql), then run `make run`.
+
+## Database queries and background jobs
+
+- **Queries** are written in SQL in `internal/infra/postgres/queries/*.sql`; `make generate` turns them into typed Go code with sqlc, checked against the schema the migrations build. Repositories call that code through `Conn(ctx, pool)`, so they join the caller's transaction.
+- **A background job** is a kind, such as `email.ticket_replied`, and a handler registered for it in `jobHandlers` in `cmd/escale/main.go`. Services add jobs through the `domain.JobQueue` port, in their transaction. The payload holds IDs only, never personal data. A job runs at least once, so the handler must be idempotent, and its errors are stored and logged, so they must not quote personal data.
 
 ## Project layout
 
@@ -39,13 +44,15 @@ api/                   API contract (openapi.yaml): the server code is generated
 migrations/            SQL migrations, embedded in the binary
 internal/
   domain/              business rules and ports (interfaces); standard library only
-  app/                 application services, one sub-package per module
+  app/                 application services, one sub-package per module; jobs/ runs the background jobs
   rest/                router, middleware, handlers, problem details
-  infra/postgres/      PostgreSQL adapter: pool, migrations, unit of work, repositories
+  infra/postgres/      PostgreSQL adapter: pool, migrations, unit of work, job queue, repositories
+    queries/           SQL queries (*.sql) and the Go code sqlc generates from them
+  infra/clock/         the system clock
   config/              configuration from the environment
   logging/             structured JSON logs and request IDs
   architecture/        test that enforces the layer rules
-  testutil/pgtest/     disposable PostgreSQL databases for integration tests
+  testutil/            disposable PostgreSQL databases (pgtest) and a clock tests move (fakeclock)
 deploy/postgres/       database initialization for Docker Compose
 docs/                  operations and API guides, objective, backlog, architecture, data model and diagrams
 ```
