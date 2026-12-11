@@ -33,7 +33,7 @@ Escale puts an AI assistant first, keeps tickets and announcements in the same p
 - 🤖 **Bring your own LLM**: any OpenAI-compatible or Anthropic-compatible provider, chosen per task, with a fallback and a budget cap.
 - 🧩 **Headless by design**: a REST API described by OpenAPI, a typed JavaScript SDK and signed webhooks.
 - 🔒 **Privacy built in**: minimal personal data, encrypted secrets and files, GDPR export and erasure.
-- 🌍 **Yours to brand**: French and English, light and dark modes, your logo and colours.
+- 🌍 **Yours to brand**: Multilingual, light and dark modes, your logo and colours.
 
 ## Quick start
 

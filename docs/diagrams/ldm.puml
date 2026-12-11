@@ -23,7 +23,7 @@ skinparam class {
 
 title Escale: logical data model
 
-package "Identity  (US-08 to US-12)" #E3F2FD {
+package "Identity" #E3F2FD {
   entity staff_users {
     * id : uuid <<PK>>
     --
@@ -99,7 +99,7 @@ package "Identity  (US-08 to US-12)" #E3F2FD {
   }
 }
 
-package "Settings  (US-43, US-44)" #F3E5F5 {
+package "Settings" #F3E5F5 {
   entity settings {
     * id : boolean <<PK>>
     --
@@ -173,7 +173,7 @@ package "Settings  (US-43, US-44)" #F3E5F5 {
   }
 }
 
-package "LLM access  (US-07, US-13, US-14)" #EDE7F6 {
+package "LLM access" #EDE7F6 {
   entity llm_providers {
     * id : uuid <<PK>>
     --
@@ -211,7 +211,7 @@ package "LLM access  (US-07, US-13, US-14)" #EDE7F6 {
   }
 }
 
-package "Knowledge  (US-15, US-16, US-50)" #E8F5E9 {
+package "Knowledge" #E8F5E9 {
   entity articles {
     * id : uuid <<PK>>
     --
@@ -274,7 +274,7 @@ package "Knowledge  (US-15, US-16, US-50)" #E8F5E9 {
   }
 }
 
-package "Assistant chat  (US-17 to US-22)" #E0F7FA {
+package "Assistant chat" #E0F7FA {
   entity chats {
     * id : uuid <<PK>>
     --
@@ -312,7 +312,7 @@ package "Assistant chat  (US-17 to US-22)" #E0F7FA {
   }
 }
 
-package "Tickets  (US-23 to US-32, US-49)" #FFF8E1 {
+package "Tickets" #FFF8E1 {
   entity ticket_categories {
     * id : uuid <<PK>>
     --
@@ -414,7 +414,7 @@ package "Tickets  (US-23 to US-32, US-49)" #FFF8E1 {
   }
 }
 
-package "Announcements  (US-37 to US-39)" #FCE4EC {
+package "Announcements" #FCE4EC {
   entity announcements {
     * id : uuid <<PK>>
     --
@@ -460,7 +460,7 @@ package "Announcements  (US-37 to US-39)" #FCE4EC {
   }
 }
 
-package "Email and webhooks  (US-11, US-33 to US-36, US-45)" #FFF3E0 {
+package "Email and webhooks" #FFF3E0 {
   entity contact_requests {
     * id : uuid <<PK>>
     --
@@ -530,7 +530,7 @@ package "Email and webhooks  (US-11, US-33 to US-36, US-45)" #FFF3E0 {
   }
 }
 
-package "Audit, privacy and platform  (US-06, US-46, US-48, US-50)" #ECEFF1 {
+package "Audit, privacy and platform" #ECEFF1 {
   entity audit_log {
     * id : uuid <<PK>>
     --
