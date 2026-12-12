@@ -24,3 +24,41 @@ type Job struct {
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }
+
+type OneTimeToken struct {
+	ID        uuid.UUID
+	Purpose   string
+	TokenHash []byte
+	StaffID   uuid.UUID
+	ExpiresAt time.Time
+	UsedAt    *time.Time
+	CreatedAt time.Time
+}
+
+type Session struct {
+	ID               uuid.UUID
+	StaffID          uuid.UUID
+	RefreshTokenHash []byte
+	FamilyID         uuid.UUID
+	SignedInAt       time.Time
+	ExpiresAt        time.Time
+	ReplacedAt       *time.Time
+	RevokedAt        *time.Time
+	CreatedAt        time.Time
+}
+
+type StaffUser struct {
+	ID                uuid.UUID
+	Email             string
+	Name              string
+	Role              string
+	Language          string
+	PasswordHash      *string
+	Active            bool
+	FailedLogins      int32
+	LockedUntil       *time.Time
+	PasswordChangedAt *time.Time
+	LastLoginAt       *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}

@@ -24,6 +24,12 @@ info:
       came.
     - Every route the server exposes is documented here: the server code is
       generated from this file, and CI fails on an undocumented route.
+    - Authentication uses bearer tokens, never cookies. Signing in gives a
+      short-lived access token, sent as `Authorization: Bearer <token>`, and
+      a refresh token that gets a new pair once and is then replaced. Each
+      operation states the tokens it accepts in `security`; one without
+      authentication says `security: []`. A missing or invalid token is a
+      401, a valid token without the needed role a 403.
   license:
     name: MIT
     identifier: MIT
@@ -32,6 +38,14 @@ servers:
 tags:
   - name: operations
     description: Probes for orchestrators and load balancers.
+  - name: staff sessions
+    description: >-
+      Signing staff members in and out. A staff member signs in with their
+      email and password; from the fifth failure in a row, the account waits
+      before the next attempt, one minute at first, then twice as long after
+      each new failure, up to an hour.
+  - name: staff
+    description: The staff accounts, managed by administrators.
 paths:
   /healthz:
     get:
@@ -72,8 +86,306 @@ paths:
           $ref: "#/components/responses/Unavailable"
         default:
           $ref: "#/components/responses/Problem"
+  /v1/staff/sessions:
+    post:
+      operationId: createStaffSession
+      tags: [staff sessions]
+      summary: Sign in
+      description: >-
+        Signs a staff member in with their email and password. A wrong email
+        and a wrong password get the same answer. From the fifth failure in a
+        row, the account waits before the next attempt: the answer is then a
+        429 whose `Retry-After` header gives the wait in seconds, even for the
+        right password.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StaffCredentials"
+      responses:
+        "201":
+          description: Signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffTokens"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/staff/sessions/refresh:
+    post:
+      operationId: refreshStaffSession
+      tags: [staff sessions]
+      summary: Refresh the tokens
+      description: >-
+        Exchanges a refresh token for a new pair of tokens. A refresh token
+        works once. Presenting one that was already replaced signs out the
+        whole sign-in, since two parties then hold it: refresh from one place
+        at a time. Refreshing never extends a sign-in past 30 days after it
+        began; the member then signs in again.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshTokenBody"
+      responses:
+        "200":
+          description: New tokens.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffTokens"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/staff/sessions/revoke:
+    post:
+      operationId: revokeStaffSession
+      tags: [staff sessions]
+      summary: Sign out
+      description: >-
+        Signs out the sign-in a refresh token belongs to: its refresh and
+        access tokens stop working at once. An unknown token is ignored.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshTokenBody"
+      responses:
+        "204":
+          description: Signed out.
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/staff/invitations/accept:
+    post:
+      operationId: acceptStaffInvitation
+      tags: [staff sessions]
+      summary: Set a password from a link
+      description: >-
+        Sets the password of the account a setup or invitation link is for.
+        The link works once; the account's earlier sign-ins end. The member
+        then signs in with their email and this password.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvitationAcceptance"
+      responses:
+        "200":
+          description: The password is set.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffMember"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/staff/me:
+    get:
+      operationId: getCurrentStaff
+      tags: [staff sessions]
+      summary: The signed-in staff member
+      security:
+        - staffBearer: []
+      responses:
+        "200":
+          description: The signed-in member's account.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffMember"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/staff/me/password:
+    put:
+      operationId: changeStaffPassword
+      tags: [staff sessions]
+      summary: Change the password
+      description: >-
+        Replaces the signed-in member's password. Every sign-in of the member
+        ends, and the answer holds new tokens for this one. A wrong current
+        password counts as a failed sign-in.
+      security:
+        - staffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordChange"
+      responses:
+        "200":
+          description: The password is changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffTokens"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/staff:
+    get:
+      operationId: listStaff
+      tags: [staff]
+      summary: List the staff accounts
+      description: The accounts, oldest first. Administrators only.
+      security:
+        - staffBearer: []
+      parameters:
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PageLimit"
+      responses:
+        "200":
+          description: A page of accounts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffPage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: createStaff
+      tags: [staff]
+      summary: Create a staff account
+      description: >-
+        Creates an account and an invitation link, valid 7 days, to give the
+        new member: they set their password with it. The link's token is shown
+        in this answer only. Administrators only.
+      security:
+        - staffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewStaffMember"
+      responses:
+        "201":
+          description: The account and its invitation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedStaffMember"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/staff/{staff_id}:
+    parameters:
+      - $ref: "#/components/parameters/StaffID"
+    patch:
+      operationId: updateStaff
+      tags: [staff]
+      summary: Change a staff account
+      description: >-
+        Changes the fields sent. A deactivated member is signed out at once.
+        A change that would leave no active administrator who can sign in is
+        refused. Administrators only.
+      security:
+        - staffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StaffMemberChanges"
+      responses:
+        "200":
+          description: The account as changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffMember"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/staff/{staff_id}/invitation:
+    parameters:
+      - $ref: "#/components/parameters/StaffID"
+    post:
+      operationId: createStaffInvitation
+      tags: [staff]
+      summary: Issue a new invitation link
+      description: >-
+        Issues a new invitation link for an active account, valid 7 days,
+        which replaces its earlier links: for a member whose invitation
+        expired, or who forgot their password. Using it sets a new password
+        and ends the member's sign-ins. The token is shown in this answer
+        only. Administrators only.
+      security:
+        - staffBearer: []
+      responses:
+        "201":
+          description: The invitation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invitation"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        default:
+          $ref: "#/components/responses/Problem"
 components:
+  securitySchemes:
+    staffBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        A staff access token from `POST /v1/staff/sessions`, valid 15
+        minutes. The account and the sign-in are checked at every request, so
+        a deactivation, a sign-out or a password change applies at once.
   parameters:
+    StaffID:
+      name: staff_id
+      in: path
+      required: true
+      description: The ID of a staff account.
+      schema:
+        type: string
+        format: uuid
+        maxLength: 36
     PageCursor:
       name: cursor
       in: query
@@ -95,6 +407,181 @@ components:
         maximum: 100
         default: 25
   schemas:
+    StaffCredentials:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          maxLength: 254
+        password:
+          type: string
+          maxLength: 128
+    RefreshTokenBody:
+      type: object
+      additionalProperties: false
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+          maxLength: 64
+    InvitationAcceptance:
+      type: object
+      additionalProperties: false
+      required: [token, password]
+      properties:
+        token:
+          type: string
+          maxLength: 64
+          description: The token the setup or invitation link carries.
+        password:
+          $ref: "#/components/schemas/NewPassword"
+    PasswordChange:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+          maxLength: 128
+        new_password:
+          $ref: "#/components/schemas/NewPassword"
+    NewPassword:
+      type: string
+      minLength: 12
+      maxLength: 128
+      description: >-
+        12 to 128 characters; length is the only rule. A passphrase of a few
+        words is a good choice.
+    StaffTokens:
+      type: object
+      additionalProperties: false
+      required: [access_token, token_type, expires_in, refresh_token, refresh_expires_in]
+      properties:
+        access_token:
+          type: string
+          description: "Send it as `Authorization: Bearer <access_token>`."
+        token_type:
+          type: string
+          const: Bearer
+        expires_in:
+          type: integer
+          description: >-
+            Seconds until the access token expires: 15 minutes, or less at the
+            end of the sign-in.
+        refresh_token:
+          type: string
+          description: Gets a new pair of tokens, once. Keep it secret.
+        refresh_expires_in:
+          type: integer
+          description: >-
+            Seconds until the refresh token expires: 7 days, or less near the
+            end of the sign-in, which lasts at most 30 days.
+    StaffRole:
+      type: string
+      enum: [admin, agent]
+      description: >-
+        `admin` sets Escale up and manages the staff accounts; `agent` answers
+        tickets.
+    StaffLanguage:
+      type: string
+      enum: [en, fr]
+    StaffMember:
+      type: object
+      additionalProperties: false
+      required: [id, email, name, role, language, active, invitation_pending, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+        role:
+          $ref: "#/components/schemas/StaffRole"
+        language:
+          $ref: "#/components/schemas/StaffLanguage"
+        active:
+          type: boolean
+          description: False for a deactivated account, which cannot sign in.
+        invitation_pending:
+          type: boolean
+          description: True until the member sets a password from their link.
+        created_at:
+          type: string
+          format: date-time
+        last_login_at:
+          type: string
+          format: date-time
+          description: The last successful sign-in; absent before the first.
+    StaffPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/StaffMember"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+    NewStaffMember:
+      type: object
+      additionalProperties: false
+      required: [email, name, role]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        role:
+          $ref: "#/components/schemas/StaffRole"
+        language:
+          $ref: "#/components/schemas/StaffLanguage"
+    StaffMemberChanges:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        role:
+          $ref: "#/components/schemas/StaffRole"
+        language:
+          $ref: "#/components/schemas/StaffLanguage"
+        active:
+          type: boolean
+    Invitation:
+      type: object
+      additionalProperties: false
+      required: [token, expires_at]
+      properties:
+        token:
+          type: string
+          description: >-
+            The link's token, shown once. The admin app puts it in a link,
+            after a `#` so that it never reaches a server log.
+        expires_at:
+          type: string
+          format: date-time
+    CreatedStaffMember:
+      type: object
+      additionalProperties: false
+      required: [staff, invitation]
+      properties:
+        staff:
+          $ref: "#/components/schemas/StaffMember"
+        invitation:
+          $ref: "#/components/schemas/Invitation"
     NextCursor:
       type: string
       maxLength: 512
@@ -152,6 +639,46 @@ components:
   responses:
     Problem:
       description: An error, in the problem details format.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unauthorized:
+      description: The request needs a valid credential.
+      headers:
+        WWW-Authenticate:
+          description: "`Bearer`."
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: The credential is valid, but its role does not allow the operation.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: The resource does not exist.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Conflict:
+      description: The request conflicts with the current state of the resource.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    TooManyRequests:
+      description: Too many attempts; retry after the time the `Retry-After` header gives.
+      headers:
+        Retry-After:
+          description: Seconds to wait before the next attempt.
+          schema:
+            type: integer
       content:
         application/problem+json:
           schema:

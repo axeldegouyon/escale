@@ -68,8 +68,9 @@ package "Identity" #E3F2FD {
     customer_id : uuid <<FK>>
     * refresh_token_hash : bytea <<UK>>
     * family_id : uuid
+    * signed_in_at : timestamptz
     * expires_at : timestamptz
-    last_used_at : timestamptz
+    replaced_at : timestamptz
     revoked_at : timestamptz
     * created_at : timestamptz
   }

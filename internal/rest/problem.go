@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/axeldegouyon/escale/internal/domain"
 )
@@ -41,6 +43,7 @@ var categoryResponses = []categoryResponse{
 	{domain.ErrUnauthenticated, http.StatusUnauthorized, "Authentication is required."},
 	{domain.ErrForbidden, http.StatusForbidden, "You are not allowed to perform this operation."},
 	{domain.ErrUnavailable, http.StatusServiceUnavailable, "The service is temporarily unavailable. Retry later."},
+	{domain.ErrTooManyRequests, http.StatusTooManyRequests, "Too many attempts. Retry after the time the Retry-After header gives."},
 }
 
 // newProblem returns the problem document for an HTTP status.
@@ -115,17 +118,28 @@ type errorResponder struct {
 
 // handlerError answers the error a handler returned. A 5xx is logged with
 // the error, since it means a bug or a failing dependency; a 4xx is the
-// client's doing and is only logged at debug level.
+// client's doing and is only logged at debug level. A *domain.RetryAfterError
+// also sets the Retry-After header.
 //
 // w and r are the response and request being served; err is the handler's error.
 func (e errorResponder) handlerError(w http.ResponseWriter, r *http.Request, err error) {
 	p := problemFromError(err)
+	var retry *domain.RetryAfterError
+	if errors.As(err, &retry) {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(retry.Wait)))
+	}
 	if p.Status >= http.StatusInternalServerError {
 		e.logger.ErrorContext(r.Context(), "request failed", "status", p.Status, "error", err)
 	} else {
 		e.logger.DebugContext(r.Context(), "request refused", "status", p.Status, "error", err)
 	}
 	writeProblem(w, p)
+}
+
+// retryAfterSeconds returns wait in whole seconds, rounded up and at least
+// one, as the Retry-After header takes it.
+func retryAfterSeconds(wait time.Duration) int {
+	return max(1, int((wait+time.Second-1)/time.Second))
 }
 
 // requestError answers a request the generated code could not decode, such

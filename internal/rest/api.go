@@ -4,6 +4,8 @@ package rest
 // covers one module, so a new module adds a field instead of growing one type.
 type API struct {
 	*HealthHandler
+	*AuthHandler
+	*StaffHandler
 }
 
 // The compiler checks that API implements every operation of api/openapi.yaml.

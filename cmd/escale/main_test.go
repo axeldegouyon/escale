@@ -48,6 +48,8 @@ func TestRunRefusesToStartWithoutAMasterKey(t *testing.T) {
 // US-01: the process itself exits with a non-zero code and the message on stderr.
 func TestBinaryExitsWithNonZeroCodeWithoutADatabaseURL(t *testing.T) {
 	if os.Getenv("ESCALE_TEST_RUN_MAIN") == "1" {
+		// The binary runs without arguments, as the container does.
+		os.Args = os.Args[:1]
 		main()
 		return
 	}

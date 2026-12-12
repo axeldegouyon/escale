@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/axeldegouyon/escale/internal/domain"
@@ -228,8 +227,7 @@ func leaseHeld(job domain.Job, rows int64) error {
 // isQueuedDuplicate reports whether err is the violation of the unique index
 // that allows one queued job per kind and dedupe key.
 func isQueuedDuplicate(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == queuedDedupeKeyIndex
+	return isUniqueViolation(err, queuedDedupeKeyIndex)
 }
 
 // errorText returns reason as the text column last_error accepts: valid

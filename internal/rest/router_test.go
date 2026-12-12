@@ -3,6 +3,7 @@ package rest
 import (
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -117,9 +118,9 @@ func TestResponsesCarryTheSecurityHeaders(t *testing.T) {
 func TestRoutesAreSortedAndComplete(t *testing.T) {
 	router, _ := newTestRouter(t, nil)
 
-	want := []string{"GET /healthz", "GET /readyz"}
+	want := contractRoutes(t)
 	got := router.Routes()
-	if strings.Join(got, ",") != strings.Join(want, ",") {
+	if !slices.IsSorted(got) || strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("Routes() = %v, want %v", got, want)
 	}
 }

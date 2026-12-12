@@ -161,7 +161,7 @@ func TestMigrateExplainsAMissingVectorExtension(t *testing.T) {
 	if err == nil {
 		t.Fatal("Migrate() succeeded without the vector extension and without superuser rights")
 	}
-	for _, want := range []string{"0001_vector_extension.sql", "superuser"} {
+	for _, want := range []string{"0001_schema.sql", "superuser"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("Migrate() error = %q, want it to mention %q", err, want)
 		}

@@ -34,12 +34,12 @@ title Escale: layers, ports, adapters and trust boundaries
 package "Clients  (outside the server, all equal)" as CL #FFF3E0 {
   class CustomerWebApp <<Escale, static files>>
   class AdminWebApp <<Escale, static files>>
-  class SesamindPages <<host, headless>>
+  class HostAppPages <<host app, headless>>
   class EscaleSDK <<@escale/sdk>> {
     +bearer tokens, refresh
     +fetch streams (SSE)
   }
-  class SesamindBackEnd <<host server, API key>>
+  class HostAppBackEnd <<host app server, API key>>
 }
 
 ' =====================================================================
@@ -65,7 +65,7 @@ package "Presentation  (internal/rest)   TB1: untrusted input" as P #E3F2FD {
     +Metrics(next)
     +RateLimit(next)
     +CORS(next)
-    +BearerAuth(audience, next)
+    +BearerAuth(operation security, next)
     +APIKeyAuth(scope, next)
   }
   interface RequestObserver {
@@ -75,7 +75,16 @@ package "Presentation  (internal/rest)   TB1: untrusted input" as P #E3F2FD {
     +GetHealth()
     +GetReadiness()
   }
-  class AuthHandler
+  class AuthHandler {
+    +CreateStaffSession / RefreshStaffSession
+    +RevokeStaffSession
+    +AcceptStaffInvitation
+    +GetCurrentStaff / ChangeStaffPassword
+  }
+  class StaffHandler {
+    +ListStaff / CreateStaff
+    +UpdateStaff / CreateStaffInvitation
+  }
   class ChatHandler {
     +PostMessage(w, r)
     +Stream(w, r)
@@ -101,16 +110,29 @@ package "Presentation  (internal/rest)   TB1: untrusted input" as P #E3F2FD {
 
 ' =====================================================================
 package "Application  (internal/app)" as A #E8F5E9 {
-  class IdentityService {
+  class AuthService {
     -staff: StaffRepository
-    -keys: APIKeyRepository
+    -sessions: SessionRepository
     -hasher: PasswordHasher
-    -audit: AuditService
+    -tokens: AccessTokens
+    -keys: APIKeyRepository
     +LogIn(email, password): Tokens
     +Refresh(refreshToken): Tokens
+    +LogOut(refreshToken)
+    +Authenticate(accessToken): StaffPrincipal
+    +ChangePassword(principal, current, next): Tokens
     +VerifyTOTP(staffID, code): error
     +CreateAPIKey(scopes): PlainKey
-    +Authorize(actor, permission): error
+  }
+  class StaffService {
+    -staff: StaffRepository
+    -links: OneTimeTokenRepository
+    -hasher: PasswordHasher
+    -audit: AuditService
+    +CreateSetupLink(email, name): Link
+    +AcceptInvitation(token, password): StaffUser
+    +List / Create / Update(principal, ...)
+    +IssueInvitation(principal, id): Link
   }
   class CustomerIdentityService {
     -customers: CustomerRepository
@@ -273,7 +295,15 @@ package "Domain  (internal/domain)" as D #FFF8E1 {
       -email: Email
       -passwordHash: PasswordHash
       -role: Role
+      -failedLogins: int
+      -lockedUntil: Time
       -totpSecret: Encrypted
+      +LoginWait(now): Duration
+    }
+    class StaffPrincipal <<who calls>> {
+      -staffID: StaffID
+      -role: Role
+      +Authorize(permission): error
     }
     enum Role {
       ADMIN
@@ -429,7 +459,12 @@ package "Domain  (internal/domain)" as D #FFF8E1 {
     interface SecretBox {
       +Seal(plain) / Open(enc)
     }
-    interface PasswordHasher
+    interface PasswordHasher {
+      +Hash(ctx, password) / Verify(ctx, hash, password)
+    }
+    interface AccessTokens {
+      +Issue(claims) / Verify(token, audience)
+    }
     interface Clock {
       +Now(): Time
     }
@@ -480,7 +515,7 @@ package "Infrastructure  (internal/infra)" as I #ECEFF1 {
       tokens, cost, budget cap
     }
   }
-  package "Host (Sesamind)   TB2 / TB4" as H #FFF3E0 {
+  package "Host app   TB2 / TB4" as H #FFF3E0 {
     class HTTPHostGateway <<Adapter>>
     class JWTHostTokenVerifier
   }
@@ -507,7 +542,8 @@ package "Infrastructure  (internal/infra)" as I #ECEFF1 {
       -previous: Key[]
       +Reseal(enc): Encrypted
     }
-    class Argon2idHasher
+    class Argon2idHasher <<bounded concurrency>>
+    class HMACAccessTokens <<HS256 JWT, HKDF-derived key>>
     class SiteverifyCaptcha <<Adapter>> {
       -provider: Turnstile | hCaptcha | reCAPTCHA
     }
@@ -519,9 +555,9 @@ package "Infrastructure  (internal/infra)" as I #ECEFF1 {
 ' Clients -> server: every client goes through the same public API
 CustomerWebApp --> EscaleSDK
 AdminWebApp --> EscaleSDK
-SesamindPages --> EscaleSDK
+HostAppPages --> EscaleSDK
 EscaleSDK --> Router
-SesamindBackEnd --> Router
+HostAppBackEnd --> Router
 
 ' Composition root -> presentation
 Main --> Router
@@ -531,6 +567,7 @@ Router --> WebAppHandler
 Router --> Middleware
 Middleware --> HealthHandler
 Middleware --> AuthHandler
+Middleware --> StaffHandler
 Middleware --> ChatHandler
 Middleware --> TicketHandler
 Middleware --> KnowledgeHandler
@@ -540,8 +577,10 @@ Middleware --> PrivacyHandler
 Middleware --> EventStreamHandler
 
 ' Presentation -> application
-AuthHandler --> IdentityService
+AuthHandler --> AuthService
+AuthHandler --> StaffService
 AuthHandler --> CustomerIdentityService
+StaffHandler --> StaffService
 ChatHandler --> AssistantService
 ChatHandler --> TicketService
 ChatHandler --> ContactService
@@ -585,9 +624,10 @@ AssistantService -[hidden]-> Chat
 AssistantService -[hidden]-> HostGateway
 CustomerIdentityService -[hidden]-> Customer
 CustomerIdentityService -[hidden]-> HostTokenVerifier
-IdentityService -[hidden]-> StaffUser
-IdentityService -[hidden]-> PasswordHasher
-IdentityService -[hidden]-> APIKey
+StaffService -[hidden]-> StaffUser
+AuthService -[hidden]-> PasswordHasher
+AuthService -[hidden]-> AccessTokens
+AuthService -[hidden]-> APIKey
 AttachmentService -[hidden]-> FileStorage
 AttachmentService -[hidden]-> MalwareScanner
 NotificationService -[hidden]-> EmailSender
@@ -609,6 +649,7 @@ TicketMessage --> AuthorKind
 TicketMessage ..> Attachment
 Chat *-- ChatMessage
 StaffUser --> Role
+StaffPrincipal --> Role
 Ticket ..> DomainEvent
 DomainEvent <|.. TicketCreated
 DomainEvent <|.. TicketReplied
@@ -640,6 +681,7 @@ DNSResolver <|........ NetDNSResolver
 SecretBox <|........ AESGCMSecretBox
 RequestObserver <|.. PrometheusMetrics
 PasswordHasher <|........ Argon2idHasher
+AccessTokens <|........ HMACAccessTokens
 Clock <|........ SystemClock
 CaptchaVerifier <|........ SiteverifyCaptcha
 

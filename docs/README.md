@@ -37,4 +37,6 @@ The size limit is needed because the class diagram is larger than PlantUML's def
 - Every route the server exposes is in `api/openapi.yaml`; CI fails on an undocumented route. The one exception, decided on 10 Dec 2026, is `GET /metrics`: it is served for operators on a listener of its own (`ESCALE_METRICS_ADDR`, off by default), never on the public port.
 - Every request input in `api/openapi.yaml` is bounded, and the server validates every request against it: a string has a `maxLength` or an `enum`, a number a `minimum` and `maximum`, an array `maxItems`, an object `additionalProperties: false`, a format is one the server checks, and a body is JSON. Operations live under `/v1`, except the probes. CI fails on a break (US-05).
 - Escale's own web apps use only `@escale/sdk`, with the same tokens, CORS rules and rate limits as any external client.
+- Every operation in `api/openapi.yaml` states its `security`, `[]` for a public one; the server refuses to start otherwise (US-08).
+- `IdentityService` was split during US-08, on 12 Dec 2026: `AuthService` signs staff in and authenticates their requests, `StaffService` manages their accounts, and `StaffHandler` serves the account management.
 - Every decision stays open to revision during development; record the change here when it happens.
