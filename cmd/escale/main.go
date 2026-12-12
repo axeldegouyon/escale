@@ -7,6 +7,9 @@
 // metrics when they are on, until it receives SIGINT or SIGTERM, when it
 // stops gracefully.
 //
+// One command runs instead of the server: "escale setup-link" prints the
+// link that sets up the first administrator (see setup.go).
+//
 // This file is the composition root: the only place that knows the concrete
 // adapters and wires them into the application.
 package main
@@ -26,11 +29,14 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/axeldegouyon/escale/internal/app/identity"
 	"github.com/axeldegouyon/escale/internal/app/jobs"
 	"github.com/axeldegouyon/escale/internal/config"
 	"github.com/axeldegouyon/escale/internal/domain"
 	"github.com/axeldegouyon/escale/internal/infra/aesgcm"
+	"github.com/axeldegouyon/escale/internal/infra/argon2id"
 	"github.com/axeldegouyon/escale/internal/infra/clock"
+	"github.com/axeldegouyon/escale/internal/infra/hmacjwt"
 	"github.com/axeldegouyon/escale/internal/infra/postgres"
 	"github.com/axeldegouyon/escale/internal/infra/prom"
 	"github.com/axeldegouyon/escale/internal/logging"
@@ -50,11 +56,20 @@ const (
 	shutdownTimeout = 20 * time.Second
 )
 
-// main runs Escale and exits with status 1 and a message on stderr when it
-// cannot start or stops on an error.
+// main runs Escale, or the command its first argument names, and exits
+// with status 1 and a message on stderr when it cannot start or stops on an
+// error.
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, os.Getenv, os.Stdout)
+	var err error
+	switch {
+	case len(os.Args) < 2:
+		err = run(ctx, os.Getenv, os.Stdout)
+	case os.Args[1] == setupLinkCommand:
+		err = runSetupLink(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr)
+	default:
+		err = fmt.Errorf("unknown command %q: run escale without arguments to serve, or escale %s -h", os.Args[1], setupLinkCommand)
+	}
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "escale:", err)
@@ -92,6 +107,13 @@ func run(ctx context.Context, getenv func(string) string, logOutput io.Writer) e
 	if err := reencryptSecrets(bootCtx, cfg, pool, logger); err != nil {
 		return err
 	}
+	auth, staff, err := newIdentityServices(cfg, pool, logger)
+	if err != nil {
+		return err
+	}
+	if err := adviseSetup(bootCtx, staff, logger); err != nil {
+		return err
+	}
 
 	jobQueue := postgres.NewJobQueue(pool, clock.System{})
 	runner, err := jobs.NewRunner(jobQueue, jobHandlers(), logger, jobs.Options{})
@@ -99,7 +121,7 @@ func run(ctx context.Context, getenv func(string) string, logOutput io.Writer) e
 		return fmt.Errorf("build the job runner: %w", err)
 	}
 
-	deps := rest.Dependencies{Logger: logger, Database: pool}
+	deps := rest.Dependencies{Logger: logger, Database: pool, StaffSessions: auth, StaffAccounts: staff}
 	var metricsServer *http.Server
 	if cfg.MetricsAddr != "" {
 		metrics := prom.NewMetrics(version, pool)
@@ -133,6 +155,51 @@ func run(ctx context.Context, getenv func(string) string, logOutput io.Writer) e
 // webhooks (US-45), retention (US-47).
 func jobHandlers() map[domain.JobKind]jobs.Handler {
 	return map[domain.JobKind]jobs.Handler{}
+}
+
+// newIdentityServices builds the staff sign-in and account services on
+// pool. The access tokens are signed with a key derived from the master key.
+//
+// cfg holds the master key; logger receives the security events. It returns
+// the services, or an error when the master key cannot derive a signing key.
+func newIdentityServices(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (*identity.AuthService, *identity.StaffService, error) {
+	tokens, err := hmacjwt.NewTokens([]byte(cfg.MasterKey.Reveal()))
+	if err != nil {
+		return nil, nil, fmt.Errorf("load the access token key: %w", err)
+	}
+	hasher, err := argon2id.NewHasher(argon2id.DefaultConcurrency())
+	if err != nil {
+		return nil, nil, fmt.Errorf("build the password hasher: %w", err)
+	}
+	staffRepo := postgres.NewStaffRepository(pool)
+	sessions := postgres.NewSessionRepository(pool)
+	unit := postgres.NewUnitOfWork(pool)
+	systemClock := clock.System{}
+	auth := identity.NewAuthService(identity.AuthDependencies{
+		Staff: staffRepo, Sessions: sessions, Hasher: hasher, Tokens: tokens,
+		Unit: unit, Clock: systemClock, Logger: logger,
+	})
+	staff := identity.NewStaffService(identity.StaffDependencies{
+		Staff: staffRepo, Sessions: sessions, Links: postgres.NewOneTimeTokenRepository(pool),
+		Hasher: hasher, Unit: unit, Clock: systemClock,
+	})
+	return auth, staff, nil
+}
+
+// adviseSetup tells the operator how to set up the first administrator when
+// no administrator can sign in, as on a first start.
+//
+// It returns the error of the database.
+func adviseSetup(ctx context.Context, staff *identity.StaffService, logger *slog.Logger) error {
+	needed, err := staff.NeedsSetup(ctx)
+	if err != nil {
+		return fmt.Errorf("check for an administrator: %w", err)
+	}
+	if needed {
+		logger.WarnContext(ctx, "no administrator can sign in yet: on the server, run "+
+			"escale "+setupLinkCommand+" -email ADDRESS -name NAME to get the setup link of the first administrator")
+	}
+	return nil
 }
 
 // reencryptSecrets moves the stored secrets sealed with a previous master

@@ -4,7 +4,7 @@ Last updated: 11 Dec 2026. The objective statement opens the backlog; both were 
 
 ## Objective
 
-**Status: validated by the maintainer on 8 Dec 2026; open to revision during development.** Escale is an open-source (MIT), self-hosted support engine that answers most customer questions instantly through an AI assistant, turns real problems into tracked tickets, and publishes announcements, for one application per installation. Its first host is Sesamind, a job-search SaaS, which integrates Escale headless: its own pages on the API and JS SDK.
+**Status: validated by the maintainer on 8 Dec 2026; open to revision during development.** Escale is an open-source (MIT), self-hosted support engine that answers most customer questions instantly through an AI assistant, turns real problems into tracked tickets, and publishes announcements, for one application per installation: the **host app**. The host app is either an external application that integrates Escale headless, with its own pages on the API and JS SDK, or Escale's own default web app.
 
 ### Problem
 
@@ -14,10 +14,10 @@ A small SaaS team needs support that answers most questions at once and handles 
 
 | Role | Who | What they do in Escale |
 | --- | --- | --- |
-| Customer | A user of the host product (Sesamind: a job seeker) | Chats with the assistant, reports a problem as a ticket, follows tickets and announcements |
+| Customer | A user of the host app | Chats with the assistant, reports a problem as a ticket, follows tickets and announcements |
 | Agent | A member of the host's support team | Answers tickets, writes internal notes, closes tickets |
 | Administrator | Whoever runs support for the host | Sets up email, AI, knowledge base, announcements, theme, languages, users |
-| Host developer | The developer integrating Escale | Uses the API, webhooks and JS SDK; exposes context and tools |
+| Host developer | The developer integrating Escale into the host app | Uses the API, webhooks and JS SDK; exposes context and tools |
 | Operator | Whoever installs and maintains the server (often the administrator) | Installs, upgrades, backs up |
 | AI assistant | System actor | Answers chats, detects important problems, replies to tickets when confident |
 
@@ -42,7 +42,7 @@ Chat history is optional: the administrator chooses whether chats are kept for a
 | Chat speed | First words of an assistant answer within 3 s at the 95th percentile (model time included) | Server timing logs |
 | Self-service | No numeric target; the share of chats ending without a ticket and without a negative rating is tracked from launch | Reports screen |
 | Reliability | No reply email lost: every outbound email has a tracked delivery status | Email log |
-| Adoption | Public repository with demo, quick start and screenshots; Sesamind in production | Release checklist |
+| Adoption | Public repository with demo, quick start and screenshots; a first host app in production | Release checklist |
 
 ### Scope of version 1
 
@@ -61,11 +61,11 @@ Chat history is optional: the administrator chooses whether chats are kept for a
 | LLM access | Provider-agnostic and switchable in settings, without code changes: any OpenAI-compatible endpoint (OpenAI, DeepInfra, Sail Research, local models) or any Anthropic-compatible endpoint (Anthropic's Messages API, and providers that serve it), each set by base URL, API key and model. Each task (chat answers, problem detection, embeddings) can use its own provider and model, with an optional fallback provider |
 | Stack | Back end in Go (single binary, web app embedded); JS SDK and web app in TypeScript, with SDK types generated from the OpenAPI spec. Decided 8 Dec 2026 |
 | Team | The maintainer with AI coding agents |
-| Timeline | A usable core on Sesamind first; no hard deadline |
+| Timeline | A usable core for a first headless host app first; no hard deadline |
 
 ### Data and regulation
 
-Escale stores personal data: names, email addresses, messages and attached files. On Sesamind, attachments may include CVs, which can reveal sensitive details (health, origin, beliefs) even when nobody asked for them. The GDPR applies, and the AI Act transparency rule applies to the assistant.
+Escale stores personal data: names, email addresses, messages and attached files. Depending on the host app, attachments may include documents such as CVs, which can reveal sensitive details (health, origin, beliefs) even when nobody asked for them. The GDPR applies, and the AI Act transparency rule applies to the assistant.
 
 - Only the data a feature needs is kept; tickets are deleted 24 months after they are solved, chats follow the administrator's retention setting.
 - Data is encrypted in transit and at rest; secrets are encrypted.
@@ -84,11 +84,11 @@ Escale stores personal data: names, email addresses, messages and attached files
 
 ## Backlog
 
-**Status: validated by the maintainer on 8 Dec 2026; open to revision during development.** 51 technical user stories in one ordered backlog, with no releases: work follows the overview table as far as each day allows. Because Sesamind integrates headless, the API, the JS SDK and the server-side features come before the native customer pages. Priorities use MoSCoW (Must, Should, Could, Won't); acceptance criteria use Given / When / Then.
+**Status: validated by the maintainer on 8 Dec 2026; open to revision during development.** 51 technical user stories in one ordered backlog, with no releases: work follows the overview table as far as each day allows. Because a host app may integrate headless, the API, the JS SDK and the server-side features come before the native customer pages. Priorities use MoSCoW (Must, Should, Could, Won't); acceptance criteria use Given / When / Then.
 
 ### Overview
 
-Build order follows the table: dependencies first, then priority (Must, Should, Could). Stories Sesamind needs for its headless integration come first among the Musts.
+Build order follows the table: dependencies first, then priority (Must, Should, Could). Stories a headless host app needs come first among the Musts.
 
 | ID | Story | Priority | Depends on |
 | --- | --- | --- | --- |
@@ -232,7 +232,7 @@ As an administrator, I want staff to use a second factor, so that a stolen passw
 
 **US-10 Customer identity from a host token** — Must · Depends on: US-02
 
-As a Sesamind user, I want to be recognized by Escale without a second login, so that my chats and tickets follow me.
+As a user of the host app, I want to be recognized by Escale without a second login, so that my chats and tickets follow me.
 
 - Given a token signed by the host with the shared secret, when the web app sends it, then Escale creates or updates the customer (external ID, email, name, language) and returns a short-lived access token and a rotating refresh token, the session model every client uses, Escale's own web apps included; requests must come from an origin on the CORS allow-list, where Escale's own apps are listed like any other.
 - Given an expired or badly signed token, when it is sent, then it is rejected and no customer is created.
@@ -251,7 +251,7 @@ As a visitor who is not signed in, I want to chat with the assistant and, if nee
 
 **US-12 Installation API keys** — Must · Depends on: US-08
 
-As a host developer, I want scoped API keys, so that Sesamind's back end can call Escale with only the rights it needs.
+As a host developer, I want scoped API keys, so that the host app's back end can call Escale with only the rights it needs.
 
 - Given an admin creates a key, when it is shown, then it appears once and only its hash is stored.
 - Given a key without the `knowledge:write` scope, when it writes an article, then it gets 403.
@@ -330,7 +330,7 @@ As the operator, I want customer messages and tool results treated as data, so t
 
 **US-20 Host tools** — Should · Depends on: US-12, US-17
 
-As a host developer, I want to declare read-only tools (name, description, input and output schema, endpoint), so that the assistant can look up live data such as an application status on Sesamind.
+As a host developer, I want to declare read-only tools (name, description, input and output schema, endpoint), so that the assistant can look up live data such as an order or account status in the host app.
 
 - Given a declared tool, when the assistant calls it, then the request is signed, carries the customer's external ID only, and times out after 5 s.
 - Given a tool result, when it is used, then it is treated as untrusted data (US-19).
@@ -339,7 +339,7 @@ As a host developer, I want to declare read-only tools (name, description, input
 
 **US-21 Host customer context** — Should · Depends on: US-10, US-12
 
-As an agent, I want the customer's context from Sesamind (plan, account status) beside the ticket, so that I don't ask what the system already knows.
+As an agent, I want the customer's context from the host app (plan, account status) beside the ticket, so that I don't ask what the system already knows.
 
 - Given a context endpoint is set, when a ticket view opens, then the context is fetched and shown, cached for 5 minutes, and not stored.
 
@@ -515,7 +515,7 @@ The app has two sides: visitors see the announcements, the chat and the contact 
 
 **US-42 Embeddable widget** — Should · Depends on: US-17, US-38, US-40
 
-As a host developer, I want one script tag that adds a chat button and the incident banner to any page, so that help is everywhere on Sesamind.
+As a host developer, I want one script tag that adds a chat button and the incident banner to any page, so that help is everywhere in the host app.
 
 - Given the script on a page, when it loads, then it never blocks the page and runs isolated in an iframe.
 - Given an open incident, when the widget opens, then the banner shows first.
@@ -529,13 +529,13 @@ As an administrator, I want one settings area for LLM providers, email, language
 
 **US-44 Theme customization** — Should · Depends on: US-41
 
-As an administrator, I want to set logo, colours and font and choose light, dark or high-contrast, so that Escale looks like Sesamind.
+As an administrator, I want to set logo, colours and font and choose light, dark or high-contrast, so that Escale looks like the host app.
 
 - Given brand colours, when they are saved, then contrast is checked and a failing pair is refused with a suggestion.
 
 **US-45 Signed webhooks** — Should · Depends on: US-06, US-12
 
-As a host developer, I want events (ticket created, escalated, solved, rated) sent to my endpoint, so that Sesamind can react.
+As a host developer, I want events (ticket created, escalated, solved, rated) sent to my endpoint, so that the host app can react.
 
 - Given an event, when it is sent, then it carries an HMAC-SHA256 signature and timestamp, and is retried with backoff for 24 h on failure.
 
@@ -543,7 +543,7 @@ As a host developer, I want events (ticket created, escalated, solved, rated) se
 
 **US-46 GDPR export and erasure** — Must · Depends on: US-10, US-12, US-23
 
-As the host, I want to export or erase one customer's data through the API, so that Sesamind can answer access and erasure requests.
+As the host, I want to export or erase one customer's data through the API, so that the host app can answer access and erasure requests.
 
 - Given an export request for a customer, when it completes, then a JSON archive lists their chats, tickets, messages and file references.
 - Given an erasure request, when it completes, then their personal data and files are deleted, and ticket statistics remain without identity.

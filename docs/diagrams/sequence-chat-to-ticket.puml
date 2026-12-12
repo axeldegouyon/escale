@@ -1,5 +1,5 @@
 @startuml sequence-chat-to-ticket
-' Critical flow: a Sesamind user chats, the assistant detects an important problem,
+' Critical flow: a user of the host app chats, the assistant detects an important problem,
 ' a ticket is created from the chat, and the reply email is sent when a person answers.
 skinparam shadowing false
 skinparam legendBackgroundColor #FFFFFF
@@ -16,8 +16,8 @@ skinparam NoteBorderColor #BDBDBD
 autonumber "<b>0"
 title Escale: chat to ticket to email (critical flow)
 
-actor "Customer\n(Sesamind page or\nEscale web app,\nboth on the JS SDK)" as U #FFF3E0
-participant "Sesamind\nback end" as HB #FFF3E0
+actor "Customer\n(host app page or\nEscale web app,\nboth on the JS SDK)" as U #FFF3E0
+participant "Host app\nback end" as HB #FFF3E0
 box "Escale" #FAFAFA
   participant "Middleware" as MW #E3F2FD
   participant "AuthHandler" as AH #E3F2FD

@@ -19,6 +19,8 @@ func BenchmarkProbe(b *testing.B) {
 		Logger:         logging.New(&bytes.Buffer{}, slog.LevelWarn),
 		Database:       fakeDatabase{},
 		RequestMetrics: discardObserver{},
+		StaffSessions:  &fakeIdentity{},
+		StaffAccounts:  &fakeIdentity{},
 	})
 	if err != nil {
 		b.Fatal(err)

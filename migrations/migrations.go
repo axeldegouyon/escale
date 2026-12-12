@@ -1,10 +1,15 @@
 // Package migrations embeds the SQL migrations that Escale applies at
 // startup, before it serves traffic.
 //
-// Rules for a new migration:
-//   - Name it <version>_<description>.sql with the next zero-padded version,
-//     such as 0002_job_queue.sql.
-//   - Never edit a migration once it is merged: add a new one instead.
+// Until the first release, the schema is one migration, 0001_schema.sql, that
+// each story edits in place. The runner records it as applied, so after it
+// changes a development database is recreated, not upgraded: with Docker
+// Compose, docker compose down -v. Tests use a new database each run.
+//
+// From the first release on, released databases must upgrade, so:
+//   - Name each new migration <version>_<description>.sql with the next
+//     zero-padded version, such as 0002_ticket_tags.sql.
+//   - Never edit a released migration: add a new one instead.
 //   - Leave out transaction control (BEGIN, COMMIT) and statements that cannot
 //     run in a transaction, such as CREATE INDEX CONCURRENTLY: all pending
 //     migrations run in one transaction.
