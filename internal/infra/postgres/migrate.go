@@ -32,7 +32,7 @@ const createMigrationsTable = `CREATE TABLE IF NOT EXISTS schema_migrations (
 )`
 
 // migrationFileName matches a migration file name: a version number, an
-// underscore and a lowercase description, such as 0002_job_queue.sql.
+// underscore and a lowercase description, such as 0001_schema.sql.
 var migrationFileName = regexp.MustCompile(`^(\d+)_([a-z0-9_]+)\.sql$`)
 
 // migration is one schema change, read from a SQL file.
@@ -121,7 +121,7 @@ func loadMigrations(fsys fs.FS) ([]migration, error) {
 		}
 		match := migrationFileName.FindStringSubmatch(entry.Name())
 		if match == nil {
-			return nil, fmt.Errorf("migration %q: the name must be <version>_<description>.sql, such as 0002_job_queue.sql", entry.Name())
+			return nil, fmt.Errorf("migration %q: the name must be <version>_<description>.sql, such as 0001_schema.sql", entry.Name())
 		}
 		version, err := strconv.ParseInt(match[1], 10, 64)
 		if err != nil || version <= 0 {

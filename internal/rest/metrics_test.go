@@ -53,6 +53,8 @@ func newMeasuredRouter(t *testing.T, databaseErr error) (*Router, *fakeObserver)
 		Logger:         logging.New(&bytes.Buffer{}, slog.LevelDebug),
 		Database:       fakeDatabase{err: databaseErr},
 		RequestMetrics: observer,
+		StaffSessions:  &fakeIdentity{},
+		StaffAccounts:  &fakeIdentity{},
 	})
 	if err != nil {
 		t.Fatalf("NewRouter() error = %v", err)

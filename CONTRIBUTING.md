@@ -33,6 +33,7 @@ To run the binary directly, set `ESCALE_DATABASE_URL` to a PostgreSQL database p
 
 ## Database queries and background jobs
 
+- **The schema** is one migration, `migrations/0001_schema.sql`, until the first release: a story adds its tables there, following [database.md](docs/database.md). Escale records the migration as applied, so after the file changes, recreate your development database (`docker compose down -v`, then `make up`).
 - **Queries** are written in SQL in `internal/infra/postgres/queries/*.sql`; `make generate` turns them into typed Go code with sqlc, checked against the schema the migrations build. Repositories call that code through `Conn(ctx, pool)`, so they join the caller's transaction.
 - **A background job** is a kind, such as `email.ticket_replied`, and a handler registered for it in `jobHandlers` in `cmd/escale/main.go`. Services add jobs through the `domain.JobQueue` port, in their transaction. The payload holds IDs only, never personal data. A job runs at least once, so the handler must be idempotent, and its errors are stored and logged, so they must not quote personal data.
 

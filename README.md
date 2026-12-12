@@ -46,7 +46,7 @@ cp .env.example .env   # then set the passwords and the master key it lists
 docker compose up -d --build --wait
 ```
 
-Escale now serves on `http://127.0.0.1:8080`. The [operations guide](docs/operations.md) covers the configuration, TLS, backups of the master key and metrics.
+Escale serves on `http://127.0.0.1:8080`. The [operations guide](docs/operations.md) covers the first administrator, the configuration, TLS, backups of the master key and metrics.
 
 ## Documentation
 

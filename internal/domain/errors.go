@@ -2,7 +2,9 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 )
 
 // Error categories shared by every module. Services wrap them with context,
@@ -20,7 +22,28 @@ var (
 	ErrForbidden = errors.New("forbidden")
 	// ErrUnavailable reports a dependency that is temporarily unreachable; the operation may be retried.
 	ErrUnavailable = errors.New("unavailable")
+	// ErrTooManyRequests reports an operation refused for now because it was
+	// tried too often; a *RetryAfterError says when to try again.
+	ErrTooManyRequests = errors.New("too many requests")
 )
+
+// RetryAfterError reports an operation refused for now, such as a sign-in
+// to an account that must wait after failed attempts, and when it may be
+// tried again. It is an ErrTooManyRequests.
+type RetryAfterError struct {
+	// Wait is how long to wait before trying again.
+	Wait time.Duration
+}
+
+// Error says how long to wait.
+func (e *RetryAfterError) Error() string {
+	return fmt.Sprintf("too many requests: retry in %s", e.Wait)
+}
+
+// Unwrap returns ErrTooManyRequests, so errors.Is recognizes the category.
+func (e *RetryAfterError) Unwrap() error {
+	return ErrTooManyRequests
+}
 
 // FieldError describes one invalid input field in terms a client can show.
 type FieldError struct {

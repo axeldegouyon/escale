@@ -25,6 +25,11 @@ type Dependencies struct {
 	// RequestMetrics, when set, records every request for the metrics. It
 	// is nil when the metrics are off.
 	RequestMetrics RequestObserver
+	// StaffSessions signs staff members in and out, and authenticates
+	// their requests.
+	StaffSessions StaffSessions
+	// StaffAccounts manages the staff accounts.
+	StaffAccounts StaffAccounts
 }
 
 // Router is the HTTP entry point of Escale: the middleware chain around every
@@ -36,12 +41,17 @@ type Router struct {
 
 // NewRouter builds the router. Every route comes from the code generated from
 // api/openapi.yaml, and Routes lists them, so a test can prove that no route
-// is left undocumented. Every request is validated against the operation of
-// its route in that same contract before its handler runs.
+// is left undocumented. Every request is authenticated as its operation
+// declares in that same contract, then validated against the operation,
+// before its handler runs.
 //
 // deps are the collaborators of the handlers. It returns the router, or an
-// error when the contract does not load or lacks the operation of a route.
+// error when a service is missing, the contract does not load, or it lacks
+// the operation or the security declaration of a route.
 func NewRouter(deps Dependencies) (*Router, error) {
+	if deps.StaffSessions == nil || deps.StaffAccounts == nil {
+		return nil, errMissingStaffServices
+	}
 	validator, err := newRequestValidator(api.OpenAPI, deps.Logger)
 	if err != nil {
 		return nil, err
@@ -49,9 +59,15 @@ func NewRouter(deps Dependencies) (*Router, error) {
 	errs := errorResponder{logger: deps.Logger}
 	operations := &API{
 		HealthHandler: NewHealthHandler(deps.Database, deps.Logger),
+		AuthHandler:   NewAuthHandler(deps.StaffSessions, deps.StaffAccounts),
+		StaffHandler:  NewStaffHandler(deps.StaffAccounts),
 	}
 
-	routes := &routeTable{ServeMux: http.NewServeMux(), validator: validator}
+	routes := &routeTable{
+		ServeMux:  http.NewServeMux(),
+		validator: validator,
+		auth:      &authenticator{staff: deps.StaffSessions, errs: errs},
+	}
 	HandlerWithOptions(
 		NewStrictHandlerWithOptions(operations, nil, StrictHTTPServerOptions{
 			RequestErrorHandlerFunc:  errs.requestError,
@@ -111,27 +127,32 @@ func (rt *Router) dispatch(w http.ResponseWriter, r *http.Request) {
 }
 
 // routeTable is the mux the generated code registers the routes on. It puts
-// the request validation in front of every route and remembers every pattern
-// registered.
+// the authentication and the request validation in front of every route and
+// remembers every pattern registered.
 type routeTable struct {
 	*http.ServeMux
 	validator *requestValidator
+	auth      *authenticator
 	patterns  []string
 	// errs are the routes that could not be registered, reported by NewRouter.
 	errs []error
 }
 
-// HandleFunc registers handler for pattern, behind the validation of its
-// operation, and records the pattern.
+// HandleFunc registers handler for pattern, behind the authentication and
+// the validation of its operation, and records the pattern.
 func (t *routeTable) HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request)) {
 	t.Handle(pattern, http.HandlerFunc(handler))
 }
 
-// Handle registers handler for pattern, behind the validation of its
-// operation, and records the pattern. A pattern without an operation in the
-// contract is not registered: it is recorded in errs instead.
+// Handle registers handler for pattern, behind the authentication and the
+// validation of its operation, and records the pattern. A pattern without an
+// operation or a security declaration in the contract is not registered: it
+// is recorded in errs instead.
 func (t *routeTable) Handle(pattern string, handler http.Handler) {
 	validated, err := t.validator.wrap(pattern, handler)
+	if err == nil {
+		validated, err = t.auth.wrap(pattern, t.validator.security(pattern), validated)
+	}
 	if err != nil {
 		t.errs = append(t.errs, err)
 		return

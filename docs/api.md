@@ -12,4 +12,18 @@ For host developers who build on Escale. The contract is [`api/openapi.yaml`](..
 - Each response carries an `X-Request-ID` header, also written in the logs; quote it when reporting a problem.
 - `GET /healthz` answers 200 while the process runs; `GET /readyz` answers 503 when the database is unreachable.
 
-Authentication, the typed JavaScript SDK (`@escale/sdk`) and webhooks are described here as their stories land.
+## Authentication
+
+Every client authenticates the same way, Escale's own web apps included: with bearer tokens, never cookies, so there is no CSRF surface. Each operation of the contract states in `security` the tokens it accepts; `security: []` marks a public one.
+
+- **Signing in.** `POST /v1/staff/sessions` with an email and a password answers an access token, valid 15 minutes, and a refresh token, valid 7 days. A sign-in lasts at most 30 days, whatever the refreshes: near its end, `expires_in` and `refresh_expires_in` give shorter lifetimes, and the member then signs in again. Send the access token as `Authorization: Bearer <access_token>`.
+- **Refreshing.** Before the access token expires, or on a 401, `POST /v1/staff/sessions/refresh` with the refresh token answers a new pair. A refresh token works once. Presenting one that was already replaced ends the whole sign-in, since it means two parties hold it (a token revoked by a sign-out or a password change is only refused): refresh from one place at a time, and keep the refresh token out of reach of page scripts other than yours.
+- **Signing out.** `POST /v1/staff/sessions/revoke` with the refresh token ends the sign-in: both tokens stop working at once.
+- **Checks at every request.** The account and its sign-in are checked at every request, and the role is read then: a deactivation, a sign-out, a password change or a role change applies at once, not when the access token expires.
+- **Errors.** A missing or invalid token is a 401 with `WWW-Authenticate: Bearer`, a valid token without the role an operation needs a 403. A wrong email and a wrong password get the same 401. From the fifth failed sign-in in a row, the account waits before the next attempt: one minute, then twice as long after each new failure, up to an hour. The answer is then a 429 whose `Retry-After` header gives the wait in seconds.
+
+### Staff accounts
+
+Staff members are administrators, who set Escale up and manage the accounts, or agents, who answer tickets. The first administrator is created by the operator with the `setup-link` command (see [operations.md](operations.md#first-administrator)). An administrator then creates the other accounts with `POST /v1/staff`: the answer holds an invitation token, shown once, valid 7 days, that the new member uses with `POST /v1/staff/invitations/accept` to set their password. Passwords are 12 to 128 characters; length is the only rule.
+
+The typed JavaScript SDK (`@escale/sdk`), customer sign-in and webhooks are described here as their stories land.

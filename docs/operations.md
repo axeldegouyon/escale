@@ -20,6 +20,26 @@ Docker Compose starts PostgreSQL (with pgvector) and Escale, applies the databas
 
 Stop the stack with `docker compose down`; the data stays in the `postgres-data` volume.
 
+## First administrator
+
+On a first start, no one can sign in, and Escale logs a warning saying so. Create the first administrator from the server, with the `setup-link` command of the binary:
+
+```sh
+docker compose exec escale escale setup-link -email ana@example.com -name "Ana Martin" -url https://support.example.com
+```
+
+`-url` is the address where staff open Escale (`http://localhost:8080` by default); `-language` sets the administrator's language, `en` (default) or `fr`. The command prints a link, valid 24 hours and usable once, that sets the administrator's password. Running it again gives a new link and voids the previous ones, even one made for another email after a typo. Once an administrator can sign in, the command refuses and every setup link stops working: administrators create the other accounts, each with an invitation link valid 7 days, and can issue a new link to a member who lost their password.
+
+Until the admin app is available, set the password from the link with the API: send the part after `#token=` as the token.
+
+```sh
+curl -X POST https://support.example.com/v1/staff/invitations/accept \
+  -H 'Content-Type: application/json' \
+  -d '{"token": "TOKEN", "password": "a passphrase of 12 characters or more"}'
+```
+
+Escale keeps at least one active administrator who can sign in: removing the last one, by a role change or a deactivation, is refused.
+
 ## Configuration
 
 Escale reads its configuration from environment variables and checks all of them at startup: a missing or invalid variable stops it with a message that names the variable.
@@ -49,6 +69,8 @@ To replace the master key, for example when someone who knew it leaves:
 3. Restart Escale. Before it serves traffic, it re-encrypts every stored secret with the new key, then logs that the previous keys can be removed. With several instances, stop them all before starting them with the new configuration: an instance still on the old key alone cannot read what the new key encrypted.
 4. Remove `ESCALE_PREVIOUS_MASTER_KEYS` and restart.
 5. Keep the old key as long as the database backups made before the change: restoring one needs it back in `ESCALE_PREVIOUS_MASTER_KEYS`.
+
+Replacing the key also renews the key that signs the staff access tokens, which is derived from it: each signed-in client gets a 401 on its next request and refreshes its tokens, which keeps the member signed in.
 
 Replacing the key does not change the secrets themselves. If the old key may have leaked together with a copy of the database, also replace the secrets at their source, such as the LLM provider keys.
 

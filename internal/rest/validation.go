@@ -27,12 +27,13 @@ const detailUnsupportedMediaType = "The request body's media type is not accepte
 // validatedFormats are the string formats the server checks, in parameters
 // and bodies alike. A request field of another format would pass unchecked,
 // so the contract test refuses one.
-var validatedFormats = []string{"date", "date-time", "email"}
+var validatedFormats = []string{"date", "date-time", "email", "uuid"}
 
 // defineFormats registers, once, the formats the validation library lacks
 // for parameters; bodySchemas registers them for bodies.
 var defineFormats = sync.OnceFunc(func() {
 	openapi3.DefineStringFormatValidator("email", openapi3.NewCallbackValidator(validateEmail))
+	openapi3.DefineStringFormatValidator("uuid", openapi3.NewRegexpFormatValidator(openapi3.FormatOfStringForUUIDOfRFC9562))
 })
 
 // errNotAnEmail is the error of a string that is not a plain email address.
@@ -186,6 +187,16 @@ func (v *requestValidator) wrap(pattern string, next http.Handler) (http.Handler
 		}
 		next.ServeHTTP(w, r)
 	}), nil
+}
+
+// security returns the security requirement the contract declares for the
+// operation of pattern, nil when it declares none or has no such operation.
+func (v *requestValidator) security(pattern string) *openapi3.SecurityRequirements {
+	op, ok := v.operations[pattern]
+	if !ok {
+		return nil
+	}
+	return op.route.Operation.Security
 }
 
 // check validates r against op.

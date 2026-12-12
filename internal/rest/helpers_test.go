@@ -33,8 +33,10 @@ func newTestRouter(t *testing.T, databaseErr error) (*Router, *bytes.Buffer) {
 	t.Helper()
 	var logs bytes.Buffer
 	router, err := NewRouter(Dependencies{
-		Logger:   logging.New(&logs, slog.LevelDebug),
-		Database: fakeDatabase{err: databaseErr},
+		Logger:        logging.New(&logs, slog.LevelDebug),
+		Database:      fakeDatabase{err: databaseErr},
+		StaffSessions: &fakeIdentity{},
+		StaffAccounts: &fakeIdentity{},
 	})
 	if err != nil {
 		t.Fatalf("NewRouter() error = %v", err)
