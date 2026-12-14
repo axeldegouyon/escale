@@ -50,17 +50,16 @@ Escale serves on `http://127.0.0.1:8080`. The [operations guide](docs/operations
 
 ## Documentation
 
-| Guide | For |
-| --- | --- |
-| [Running Escale](docs/operations.md) | Installing, configuring and maintaining a server |
-| [API](docs/api.md) | Building on Escale's REST API |
-| [Design documents](docs/README.md) | The objective, the backlog, the architecture and the data model |
-| [Contributing](CONTRIBUTING.md) | Setting up a development environment and opening a pull request |
+For more information about the project, refer to the [README.md](docs/README.md).
+
+## Contribution
+
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on how to get involved.
 
 ## Security
 
-Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
+If you discover a security vulnerability, please report it privately by following the instructions in [SECURITY.md](SECURITY.md).
 
 ## License
 
-Escale is released under the [MIT License](LICENSE).
+Escale is distributed under the [MIT License](LICENSE).
