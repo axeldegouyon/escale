@@ -1,7 +1,5 @@
 # Escale: architecture and feasibility
 
-Last updated: 12 Dec 2026. The stories referred to as US-nn are in [backlog.md](backlog.md); the diagram sources are in [diagrams/](diagrams/) and their renders in [images/](images/).
-
 ## Architecture
 
 **Status: validated by the maintainer on 8 Dec 2026; open to revision during development.** Escale is a modular monolith built on a hexagonal (ports and adapters) architecture: one Go binary whose business rules know nothing about PostgreSQL, SMTP, LLM providers or the host. Each of those sits behind an interface owned by the domain, so a provider, a storage or a database adapter can change without touching the rules. The instances are stateless, so scaling from 1 to 1M+ requests a month means adding instances.
@@ -10,7 +8,7 @@ Last updated: 12 Dec 2026. The stories referred to as US-nn are in [backlog.md](
 
 ### At a glance
 
-![Architecture at a glance: layers, ports, adapters and trust boundaries](images/architecture-overview.png)
+![Architecture at a glance: layers, ports, adapters and trust boundaries](../images/architecture.png)
 
 Requests cross TB1 or TB2 into the HTTP layer, application services apply the use cases, and the domain owns the rules and the ports. Adapters plug each port into its outside system; arrows point inward, so no rule depends on PostgreSQL, a provider or the host app.
 
@@ -86,16 +84,18 @@ escale/
   web/
     sdk/               @escale/sdk (generated types and helpers)
     customer/  admin/  Preact apps on @escale/sdk only, served as static files
-  docs/                README.md, operations.md, api.md, backlog.md, architecture.md, database.md
+  docs/                README.md (index of the documentation)
+    guides/            operations.md, api.md
+    references/        backlog.md, architecture.md, database.md
     diagrams/          PlantUML sources (*.puml)
     images/            PNG renders of the diagrams
 ```
 
 ### Class diagram
 
-The UML class diagram reads left to right like the architecture: clients (Escale's own web apps next to a host app's pages, all on the SDK), composition root, presentation, application, domain (model and ports), then the infrastructure adapters, which sit right of the ports they implement. Every pattern is a stereotype, colours mark the layers, sensitive data stores and trust boundaries (legend at the bottom right). Arrows from services to ports are left out because each dependency is the type of a field. Source: [diagrams/class-diagram.puml](diagrams/class-diagram.puml).
+The UML class diagram reads left to right like the architecture: clients (Escale's own web apps next to a host app's pages, all on the SDK), composition root, presentation, application, domain (model and ports), then the infrastructure adapters, which sit right of the ports they implement. Every pattern is a stereotype, colours mark the layers, sensitive data stores and trust boundaries (legend at the bottom right). Arrows from services to ports are left out because each dependency is the type of a field. Source: [diagrams/class-diagram.puml](../diagrams/class-diagram.puml).
 
-![Escale class diagram: clients, layers, ports, adapters and trust boundaries](images/class-diagram.png)
+![Escale class diagram: clients, layers, ports, adapters and trust boundaries](../images/class-diagram.png)
 
 ### Critical flow: chat to ticket to email
 
@@ -109,9 +109,9 @@ The flow that crosses the most trust boundaries, in order:
 6. **Ticket:** after the customer confirms, the ticket, its chat link and a `TicketCreated` job are saved in one transaction (unit of work and outbox).
 7. **Reply email:** when an agent replies, the message and a `TicketReplied` job are saved together; the notification service schedules one email per ticket 2 minutes later, so replies in between are grouped, then sends a summary with a link in the customer's language.
 
-![Escale sequence diagram: chat to ticket to email](images/sequence-chat-to-ticket.png)
+![Escale sequence diagram: chat to ticket to email](../images/sequence-chat-to-ticket.png)
 
-Source: [diagrams/sequence-chat-to-ticket.puml](diagrams/sequence-chat-to-ticket.puml).
+Source: [diagrams/sequence-chat-to-ticket.puml](../diagrams/sequence-chat-to-ticket.puml).
 
 ### Traceability
 

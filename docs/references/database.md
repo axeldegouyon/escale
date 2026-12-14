@@ -1,8 +1,6 @@
 # Escale: data model
 
-Last updated: 12 Dec 2026. **Status: validated by the maintainer on 11 Dec 2026; it evolves during development.** The logical data model (LDM) is drawn in [diagrams/ldm.puml](diagrams/ldm.puml). Stories referred to as US-nn are in [backlog.md](backlog.md), and the architecture is in [architecture.md](architecture.md).
-
-![Escale logical data model](images/ldm.png)
+![Escale logical data model](../images/logical-data-model.png)
 
 ## How the database is built
 
