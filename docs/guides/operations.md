@@ -1,6 +1,6 @@
 # Running Escale
 
-How to install, configure and maintain an Escale server. The quick start is in the [main README](../README.md); the design is in [architecture.md](architecture.md).
+How to install, configure and maintain an Escale server. The quick start is in the [main README](../../README.md); the design is in [architecture.md](../references/architecture.md).
 
 ## Install with Docker Compose
 
@@ -53,7 +53,7 @@ Escale reads its configuration from environment variables and checks all of them
 | `ESCALE_METRICS_ADDR` | No | off | Address of the Prometheus metrics listener, such as `127.0.0.1:9090`, on another port than the API. See [Metrics](#metrics). |
 | `ESCALE_LOG_LEVEL` | No | `info` | Minimum log level: `debug`, `info`, `warn` or `error`. |
 
-With Docker Compose, set the variables of [`.env.example`](../.env.example) in `.env` instead; Compose builds `ESCALE_DATABASE_URL` from them.
+With Docker Compose, set the variables of [`.env.example`](../../.env.example) in `.env` instead; Compose builds `ESCALE_DATABASE_URL` from them.
 
 ## Master key
 

@@ -1,7 +1,5 @@
 # Escale: objective and backlog
 
-Last updated: 11 Dec 2026. The objective statement opens the backlog; both were validated by the maintainer on 8 Dec 2026 and stay open to revision during development. The architecture and the feasibility findings are in [architecture.md](architecture.md).
-
 ## Objective
 
 **Status: validated by the maintainer on 8 Dec 2026; open to revision during development.** Escale is an open-source (MIT), self-hosted support engine that answers most customer questions instantly through an AI assistant, turns real problems into tracked tickets, and publishes announcements, for one application per installation: the **host app**. The host app is either an external application that integrates Escale headless, with its own pages on the API and JS SDK, or Escale's own default web app.
