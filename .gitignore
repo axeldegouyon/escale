@@ -38,5 +38,5 @@ test-results/
 Thumbs.db
 desktop.ini
 
-# Claude Code local settings
+# Claude Code settings
 .claude

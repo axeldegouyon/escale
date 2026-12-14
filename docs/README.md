@@ -32,7 +32,7 @@ make diagrams
 Or:
 
 ```sh
-plantuml -tpng -DPLANTUML_LIMIT_SIZE=16384 -o ../images docs/diagrams/*.puml
+plantuml -tpng -DPLANTUML_LIMIT_SIZE=16384 -o docs/images/ docs/diagrams/*.puml
 ```
 
 The size limit is needed because the class diagram is larger than PlantUML's default 4096-pixel cap.
