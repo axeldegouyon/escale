@@ -4,9 +4,6 @@
 
 **The self-hosted support engine that answers first.**
 
-A chatbot answers your customers instantly from your knowledge base,<br>
-real problems become tracked tickets, and announcements keep everyone informed.
-
 [![CI](https://github.com/axeldegouyon/escale/actions/workflows/ci.yml/badge.svg)](https://github.com/axeldegouyon/escale/actions/workflows/ci.yml)
 [![Go version](https://img.shields.io/github/go-mod/go-version/axeldegouyon/escale)](go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
