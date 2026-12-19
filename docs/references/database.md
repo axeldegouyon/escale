@@ -4,7 +4,7 @@
 
 ## How the database is built
 
-**The migrations are the schema.** The database Escale runs on is the sum of the SQL files in `migrations/`, embedded in the binary and applied in order at startup, in one transaction, under a lock that instances take in turn. No other file creates or changes a table. Until the first release there is one file, `0001_schema.sql`, edited in place: after it changes, a development database is recreated (`docker compose down -v`), not upgraded.
+**The migrations are the schema.** The database Escale runs on is the sum of the SQL files in `server/migrations/`, shipped in the container image and applied in order at startup, in one transaction, under a lock that instances take in turn. No other file creates or changes a table. Until the first release there is one file, `0001_schema.sql`, edited in place: after it changes, a development database is recreated (`docker compose down -v`), not upgraded.
 
 **The LDM is the plan.** It shows the 43 tables every backlog story needs, with their columns, PostgreSQL types, mandatory attributes, keys and relationships, grouped by module. Each story adds to the migration the tables that story needs, following the LDM and the conventions below, so the deployed database never holds a table no code uses yet. A table's checks and indexes are written with the table.
 
@@ -21,7 +21,7 @@
 | Closed lists are `text` with a `CHECK`, not enum types | A value can be added or removed in one transaction-safe migration; removing a value from an enum type means rebuilding it |
 | Every text a client can send has a length `CHECK` | This is the last line of defence behind the API validation (US-05). The bounds match the contract: a ticket description of up to 10,000 characters fits in a 20,000-character body |
 | Languages and emails use the `language_code` and `email_address` domains | One rule, everywhere: an ISO 639-1 code, or a lowercase address with an `@` |
-| Times are `timestamptz`, set by the application, and there are no triggers | The domain uses the `Clock` port, so tests control time. Business rules stay in Go, where they are tested |
+| Times are `timestamptz`, set by the application, and there are no triggers | The domain uses the `Clock` port, so tests control time. Business rules stay in TypeScript, where they are tested |
 | Secrets are sealed in `bytea` columns named `*_encrypted`, never returned by the API | The startup re-encryption (US-02) finds every such column by its name, so a new secret column is covered without code. There are 11 today, including the per-file data keys |
 | Tokens and codes are hashed in `bytea` columns named `*_hash`; passwords use Argon2id in `password_hash` | A copy of the database opens no session, key or link |
 | Every foreign key states what deleting its target does, and has an index | The privacy and retention deletes must neither fail nor scan whole tables. The four single-row settings tables are the exception: their `updated_by` keys need no index |
@@ -68,3 +68,4 @@
 | 11 Dec 2026 | LLM providers are OpenAI-compatible or Anthropic-compatible (US-14) |
 | 12 Dec 2026 | Until the first release, the schema is one migration, `0001_schema.sql`, edited in place by each story; development databases are recreated after it changes. Numbered migrations that upgrade installed databases start with the first release |
 | 12 Dec 2026 | US-08 adds `staff_users`, `sessions` and `one_time_tokens` and the `email_address` and `language_code` domains (US-08). Columns of later stories come with them: `totp_*` with US-09, `sessions.customer_id` with US-10, which also makes `sessions.staff_id` optional, and `one_time_tokens.subscription_id` with US-39. A member has at most one unused link: a new one, or a deactivation, deletes the others; a new setup link also deletes the unused setup links of other accounts. A sign-in has at most one live refresh token, which a partial unique index on `sessions (family_id) WHERE revoked_at IS NULL` enforces and uses to check each request. `sessions.signed_in_at` bounds a sign-in to 30 days, and `sessions.replaced_at` (formerly `last_used_at`) tells a replaced token, whose reuse reveals a theft, from one revoked by a sign-out |
+| 18 Dec 2026 | The server moves from Go to TypeScript; the schema, the migration and every rule of this document are unchanged. Table types for Kysely are generated from the migrated database by `kysely-codegen`, and CI fails when they differ from the committed ones |

@@ -1,5 +1,5 @@
 @startuml class-diagram
-' Escale: class diagram (conception, validated 8 Dec 2026; open to revision during development)
+' Escale: class diagram (conception, validated 8 Dec 2026; TypeScript on Node.js since 18 Dec 2026; open to revision during development)
 ' Architecture: modular monolith, hexagonal (ports and adapters).
 ' Reading order, left to right: composition root -> presentation -> application -> domain <- infrastructure.
 ' Arrows from application services to domain ports are omitted: each dependency is the type of a field.
@@ -43,7 +43,7 @@ package "Clients  (outside the server, all equal)" as CL #FFF3E0 {
 }
 
 ' =====================================================================
-package "Composition root  (cmd/escale)" as C #F3E5F5 {
+package "Composition root  (server/src/main.ts)" as C #F3E5F5 {
   class Main <<Dependency Injection>> {
     +main()
     -wire(cfg: Config): App
@@ -51,96 +51,95 @@ package "Composition root  (cmd/escale)" as C #F3E5F5 {
 }
 
 ' =====================================================================
-package "Presentation  (internal/rest)   TB1: untrusted input" as P #E3F2FD {
+package "Presentation  (src/rest)   TB1: untrusted input" as P #E3F2FD {
   class Router {
-    +Handler(): http.Handler
+    +fetch(request): Response
   }
   class Middleware <<Chain of Responsibility>> {
-    +RequestID(next)
-    +AccessLog(next)
-    +Recover(next)
-    +SecurityHeaders(next)
-    +LimitBody(next)
-    +ValidateRequest(next)
-    +Metrics(next)
-    +RateLimit(next)
-    +CORS(next)
-    +BearerAuth(operation security, next)
-    +APIKeyAuth(scope, next)
-  }
-  interface RequestObserver {
-    +ObserveRequest(method, route, status, duration)
+    +requestId(next)
+    +accessLog(next)
+    +recover(next)
+    +securityHeaders(next)
+    +limitBody(next)
+    +validateRequest(next)
+    +rateLimit(next)
+    +cors(next)
+    +bearerAuth(operation security, next)
+    +apiKeyAuth(scope, next)
   }
   class HealthHandler {
-    +GetHealth()
-    +GetReadiness()
+    +getHealth()
+    +getReadiness()
   }
   class AuthHandler {
-    +CreateStaffSession / RefreshStaffSession
-    +RevokeStaffSession
-    +AcceptStaffInvitation
-    +GetCurrentStaff / ChangeStaffPassword
+    +createStaffSession / refreshStaffSession
+    +revokeStaffSession
+    +acceptStaffInvitation
+    +getCurrentStaff / changeStaffPassword
   }
   class StaffHandler {
-    +ListStaff / CreateStaff
-    +UpdateStaff / CreateStaffInvitation
+    +listStaff / createStaff
+    +updateStaff / createStaffInvitation
   }
   class ChatHandler {
-    +PostMessage(w, r)
-    +Stream(w, r)
+    +postMessage(c)
+    +stream(c)
   }
   class TicketHandler {
-    +Create(w, r)
-    +List(w, r)
-    +Get(w, r)
-    +Reply(w, r)
-    +Transition(w, r)
-    +Upload(w, r)
+    +create(c)
+    +list(c)
+    +get(c)
+    +reply(c)
+    +transition(c)
+    +upload(c)
   }
-  class KnowledgeHandler
+  class KnowledgeHandler {
+    +listFaq(c) / getFaqArticle(c) / searchFaq(c)
+    +saveArticle(c)
+  }
   class AnnouncementHandler
   class AdminHandler
   class PrivacyHandler
   class EventStreamHandler <<SSE>>
   class WebAppHandler <<static files only>> {
-    +ServeCustomerApp(w, r)
-    +ServeAdminApp(w, r)
+    +serveCustomerApp(c)
+    +serveAdminApp(c)
   }
 }
 
 ' =====================================================================
-package "Application  (internal/app)" as A #E8F5E9 {
+package "Application  (src/app)" as A #E8F5E9 {
   class AuthService {
     -staff: StaffRepository
     -sessions: SessionRepository
     -hasher: PasswordHasher
     -tokens: AccessTokens
     -keys: APIKeyRepository
-    +LogIn(email, password): Tokens
-    +Refresh(refreshToken): Tokens
-    +LogOut(refreshToken)
-    +Authenticate(accessToken): StaffPrincipal
-    +ChangePassword(principal, current, next): Tokens
-    +VerifyTOTP(staffID, code): error
-    +CreateAPIKey(scopes): PlainKey
+    +logIn(email, password): Tokens
+    +refresh(refreshToken): Tokens
+    +logOut(refreshToken)
+    +authenticate(accessToken): StaffPrincipal
+    +changePassword(principal, current, next): Tokens
+    +verifyTotp(staffID, code)
+    +createApiKey(scopes): PlainKey
   }
   class StaffService {
     -staff: StaffRepository
     -links: OneTimeTokenRepository
     -hasher: PasswordHasher
     -audit: AuditService
-    +CreateSetupLink(email, name): Link
-    +AcceptInvitation(token, password): StaffUser
-    +List / Create / Update(principal, ...)
-    +IssueInvitation(principal, id): Link
+    +createSetupLink(email, name): Link
+    +acceptInvitation(token, password): StaffUser
+    +list / create / update(principal, ...)
+    +issueInvitation(principal, id): Link
   }
   class CustomerIdentityService {
     -customers: CustomerRepository
     -verifier: HostTokenVerifier
     -jobs: JobQueue
-    +SessionFromHostToken(token): Tokens
-    +StartAnonymous(): Tokens
-    +Refresh(refreshToken): Tokens
+    +sessionFromHostToken(token): Tokens
+    +startAnonymous(): Tokens
+    +refresh(refreshToken): Tokens
   }
   class AssistantService <<Facade>> {
     -retriever: KnowledgeService
@@ -148,27 +147,30 @@ package "Application  (internal/app)" as A #E8F5E9 {
     -guards: GuardPipeline
     -chats: ChatRepository
     -tools: HostGateway
-    +Answer(chatID, question): Stream<AnswerChunk>
-    +DetectProblem(question): ProblemVerdict
-    +Rate(messageID, rating)
+    +answer(chatID, question): AsyncIterable<AnswerChunk>
+    +detectProblem(question): ProblemVerdict
+    +rate(messageID, rating)
   }
   class GuardPipeline <<Chain of Responsibility>> {
     -input: InputGuard[]
     -output: OutputGuard[]
-    +CheckInput(text): GuardResult
-    +CheckOutput(sentence, ctx): GuardResult
+    +checkInput(text): GuardResult
+    +checkOutput(sentence, context): GuardResult
   }
   class ModelRouter <<Strategy selector>> {
-    -providers: map[Task]LLMProvider
-    +For(task: Task): LLMProvider
+    -providers: Map<Task, LLMProvider>
+    +forTask(task: Task): LLMProvider
   }
   class KnowledgeService {
     -articles: ArticleRepository
     -index: SearchIndex
     -jobs: JobQueue
-    +SaveArticle(a): Article
-    +Search(query, lang): Passage[]
-    +Reindex(model)
+    +saveArticle(a): Article
+    +search(query, lang): Passage[]
+    +listFaq(lang, tag, page): Page
+    +getFaqArticle(id, lang): Article
+    +searchFaq(query, lang): ArticleSummary[]
+    +reindex(model)
   }
   class TicketService {
     -tx: UnitOfWork
@@ -176,54 +178,54 @@ package "Application  (internal/app)" as A #E8F5E9 {
     -files: AttachmentService
     -events: EventPublisher
     -host: HostGateway
-    +Create(cmd: CreateTicket): Ticket
-    +CreateFromChat(chatID, summary): Ticket
-    +Reply(ticketID, author, body, files): Message
-    +Transition(ticketID, to: TicketStatus, actor)
-    +ListForCustomer(customerID, filter): Page
-    +Inbox(filter): Page
-    +AgentView(ticketID, agent): TicketView
-    +Assign(ticketID, agentID, actor)
-    +Merge(sourceID, targetID, actor)
-    +Rate(ticketID, rating)
+    +create(cmd: CreateTicket): Ticket
+    +createFromChat(chatID, summary): Ticket
+    +reply(ticketID, author, body, files): Message
+    +transition(ticketID, to: TicketStatus, actor)
+    +listForCustomer(customerID, filter): Page
+    +inbox(filter): Page
+    +agentView(ticketID, agent): TicketView
+    +assign(ticketID, agentID, actor)
+    +merge(sourceID, targetID, actor)
+    +rate(ticketID, rating)
   }
   class AttachmentService {
     -storage: FileStorage
     -scanner: MalwareScanner
-    +Store(owner, upload): Attachment
-    +SignedURL(attachmentID, actor): URL
+    +store(owner, upload): Attachment
+    +signedUrl(attachmentID, actor): URL
   }
   class AnnouncementService {
     -announcements: AnnouncementRepository
     -events: EventPublisher
-    +Publish(a): Announcement
-    +AddUpdate(id, update)
-    +Subscribe(email, lang)
+    +publish(a): Announcement
+    +addUpdate(id, update)
+    +subscribe(email, lang)
   }
   class SettingsService {
     -settings: SettingsRepository
     -secrets: SecretBox
     -dns: DNSResolver
     -audit: AuditService
-    +SaveProvider(task, cfg): error
-    +TestProvider(cfg): CapabilityReport
-    +CheckEmailDomain(domain): DNSReport
+    +saveProvider(task, cfg)
+    +testProvider(cfg): CapabilityReport
+    +checkEmailDomain(domain): DNSReport
   }
   class ReportService {
     -tickets: TicketRepository
     -chats: ChatRepository
-    +SelfServiceShare(period): float
-    +ResponseTimes(period): Stats
-    +UnansweredQuestions(period): QuestionGroup[]
+    +selfServiceShare(period): number
+    +responseTimes(period): Stats
+    +unansweredQuestions(period): QuestionGroup[]
   }
   class AuditService {
     -log: AuditLog
-    +Record(actor, action, target, diff)
+    +record(actor, action, target, diff)
   }
   class ContactService {
     -captcha: CaptchaVerifier
     -jobs: JobQueue
-    +Send(form, captchaToken): error
+    +send(form, captchaToken)
   }
   class PrivacyService {
     -customers: CustomerRepository
@@ -231,79 +233,79 @@ package "Application  (internal/app)" as A #E8F5E9 {
     -chats: ChatRepository
     -storage: FileStorage
     -audit: AuditService
-    +Export(customerID): Archive
-    +Erase(customerID)
+    +export(customerID): Archive
+    +erase(customerID)
   }
   class JobRunner <<Command invoker>> {
     -store: JobStore
-    -handlers: map[JobKind]JobHandler
-    +Run(ctx)
+    -handlers: Map<JobKind, JobHandler>
+    +run()
   }
   interface JobHandler <<Command>> {
-    +Handle(ctx, job: Job): error
+    +handle(job: Job)
   }
   class NotificationService <<Observer>> {
     -email: EmailSender
     -templates: TemplateRenderer
     -jobs: JobQueue
-    +OnTicketCreated(e)
-    +OnTicketReplied(e)
-    +SendGroupedReply(ticketID)
-    +SendContactRequest(id)
+    +onTicketCreated(e)
+    +onTicketReplied(e)
+    +sendGroupedReply(ticketID)
+    +sendContactRequest(id)
   }
   class WebhookService <<Observer>> {
     -endpoints: WebhookRepository
     -host: HostGateway
-    +OnDomainEvent(e)
+    +onDomainEvent(e)
   }
   class InboundEmailService {
     -mailbox: MailboxReader
     -tickets: TicketService
-    +Poll(ctx)
+    +poll()
   }
   class SLAService {
     -tickets: TicketRepository
-    +CheckDeadlines(now)
+    +checkDeadlines(now)
   }
   class RetentionService {
     -tickets: TicketRepository
     -chats: ChatRepository
     -storage: FileStorage
     -clock: Clock
-    +PurgeExpired()
+    +purgeExpired()
   }
   class LiveUpdateService {
     -broker: RealtimeBroker
     -tickets: TicketRepository
     -chats: ChatRepository
-    +Subscribe(actor, channel): Stream
+    +subscribe(actor, channel): AsyncIterable<Event>
   }
 }
 
 ' =====================================================================
-package "Domain  (internal/domain)" as D #FFF8E1 {
+package "Domain  (src/domain)" as D #FFF8E1 {
   package "Model" as DM #FFFDF4 {
     class Customer {
       -id: CustomerID
       -externalID: string
       -email: Email
       -language: Language
-      +IsVisitor(): bool
+      +isVisitor(): boolean
     }
     class StaffUser {
       -id: StaffID
       -email: Email
       -passwordHash: PasswordHash
       -role: Role
-      -failedLogins: int
+      -failedLogins: number
       -lockedUntil: Time
       -totpSecret: Encrypted
-      +LoginWait(now): Duration
+      +loginWait(now): Duration
     }
     class StaffPrincipal <<who calls>> {
       -staffID: StaffID
       -role: Role
-      +Authorize(permission): error
+      +authorize(permission)
     }
     enum Role {
       ADMIN
@@ -313,13 +315,13 @@ package "Domain  (internal/domain)" as D #FFF8E1 {
       -id: ChatID
       -customerID: CustomerID
       -expiresAt: Time
-      +Append(m: ChatMessage)
+      +append(m: ChatMessage)
     }
     class ChatMessage {
       -role: user | assistant
       -body: string
       -sources: SourceRef[]
-      -score: float
+      -score: number
     }
     class Ticket <<Aggregate root>> {
       -number: string
@@ -328,14 +330,14 @@ package "Domain  (internal/domain)" as D #FFF8E1 {
       -status: TicketStatus
       -assigneeID: StaffID
       -sourceChatID: ChatID
-      +Reply(author, body, files): TicketReplied
-      +Assign(agentID)
-      +TransitionTo(s, actor): TicketStatusChanged
+      +reply(author, body, files): TicketReplied
+      +assign(agentID)
+      +transitionTo(s, actor): TicketStatusChanged
     }
     class TicketMessage {
       -author: AuthorKind
       -body: string
-      -internal: bool
+      -internal: boolean
       -attachmentIDs: AttachmentID[]
     }
     enum AuthorKind {
@@ -348,17 +350,17 @@ package "Domain  (internal/domain)" as D #FFF8E1 {
       WAITING_FOR_CUSTOMER
       SOLVED
       CLOSED
-      +CanMoveTo(next, actor, now): bool
+      +canMoveTo(next, actor, now): boolean
     }
     class Attachment {
       -mediaType: string
-      -size: int64
+      -size: number
       -storageKey: string
-      -scanned: bool
+      -scanned: boolean
     }
     class Article {
-      -translations: map[Language]ArticleText
-      -published: bool
+      -translations: Map<Language, ArticleText>
+      -published: boolean
     }
     class Announcement {
       -kind: incident | news
@@ -376,7 +378,7 @@ package "Domain  (internal/domain)" as D #FFF8E1 {
       -sourceChatID: ChatID
     }
     class Rating {
-      -helpful: bool
+      -helpful: boolean
       -comment: string
     }
     class Subscription {
@@ -384,8 +386,8 @@ package "Domain  (internal/domain)" as D #FFF8E1 {
       -confirmedAt: Time
     }
     interface DomainEvent {
-      +Name(): string
-      +OccurredAt(): Time
+      +name(): string
+      +occurredAt(): Time
     }
     class TicketCreated
     class TicketReplied
@@ -394,9 +396,9 @@ package "Domain  (internal/domain)" as D #FFF8E1 {
 
   package "Ports (interfaces owned by the domain)" as DP #FFFDF4 {
     interface TicketRepository <<Repository>> {
-      +Save(ctx, t)
-      +ByID(ctx, id): Ticket
-      +ListForCustomer(ctx, id, f): Page
+      +save(t)
+      +byId(id): Ticket
+      +listForCustomer(id, f): Page
     }
     interface OtherRepositories <<Repository>> {
       Chat, Customer, Staff, APIKey,
@@ -404,75 +406,75 @@ package "Domain  (internal/domain)" as D #FFF8E1 {
       Webhook, Audit, Usage, Session
     }
     interface SearchIndex {
-      +Upsert(ctx, chunks, model)
-      +Query(ctx, text, vector, lang, k): Passage[]
+      +upsert(chunks, model)
+      +query(text, vector | null, lang, k): Passage[]
     }
     interface JobQueue {
-      +Enqueue(ctx, job: NewJob)
+      +enqueue(job: NewJob)
     }
     interface JobStore {
-      +Claim(ctx, kinds, lease): Job
-      +Complete / Retry(delay) / Fail
+      +claim(kinds, lease): Job
+      +complete / retry(delay) / fail
     }
     interface EventPublisher {
-      +Publish(ctx, events)
+      +publish(events)
     }
     interface UnitOfWork <<Unit of Work>> {
-      +WithinTx(ctx, fn): error
+      +withinTx(fn)
     }
     interface RealtimeBroker {
-      +Notify(channel, payload)
-      +Subscribe(channel): Stream
+      +notify(channel, payload)
+      +subscribe(channel): AsyncIterable<Event>
     }
     interface LLMProvider <<Strategy>> {
-      +ChatStream(ctx, req): Stream<Delta>
-      +Structured(ctx, req, schema): JSON
-      +Embed(ctx, texts): Vector[]
-      +Capabilities(): Capabilities
+      +chatStream(req): AsyncIterable<Delta>
+      +structured(req, schema): JSON
+      +embed(texts): Vector[]
+      +capabilities(): Capabilities
     }
     interface HostGateway {
-      +CallTool(ctx, tool, extID, input): JSON
-      +FetchContext(ctx, extID): JSON
-      +PostEvent(ctx, url, payload): error
+      +callTool(tool, extID, input): JSON
+      +fetchContext(extID): JSON
+      +postEvent(url, payload)
     }
     interface CaptchaVerifier {
-      +Verify(ctx, token): bool
+      +verify(token): boolean
     }
     interface HostTokenVerifier {
-      +Verify(token): HostClaims
+      +verify(token): HostClaims
     }
     interface FileStorage {
-      +Put / Get / Delete
+      +put / get / delete
     }
     interface MalwareScanner {
-      +Scan(ctx, r): Verdict
+      +scan(file): Verdict
     }
     interface EmailSender {
-      +Send(ctx, msg): DeliveryID
+      +send(msg): DeliveryID
     }
     interface MailboxReader {
-      +Fetch(ctx): InboundEmail[]
+      +fetch(): InboundEmail[]
     }
     interface DNSResolver {
-      +TXT(ctx, name): string[]
+      +txt(name): string[]
     }
     interface SecretBox {
-      +Seal(plain) / Open(enc)
+      +seal(plain) / open(enc)
     }
     interface PasswordHasher {
-      +Hash(ctx, password) / Verify(ctx, hash, password)
+      +hash(password) / verify(hash, password)
     }
     interface AccessTokens {
-      +Issue(claims) / Verify(token, audience)
+      +issue(claims) / verify(token, audience)
     }
     interface Clock {
-      +Now(): Time
+      +now(): Time
     }
   }
 }
 
 ' =====================================================================
-package "Infrastructure  (internal/infra)" as I #ECEFF1 {
+package "Infrastructure  (src/infra)" as I #ECEFF1 {
   package "PostgreSQL   sensitive data" as PG #FFEBEE {
     class PgTicketRepository
     class PgRepositories <<one per repository port>>
@@ -482,11 +484,11 @@ package "Infrastructure  (internal/infra)" as I #ECEFF1 {
       writes jobs in the caller's transaction
     }
     class PgUnitOfWork
-    class Migrations <<embedded SQL, advisory lock>> {
-      +Migrate(ctx, pool, files): int
+    class Migrations <<SQL files, advisory lock>> {
+      +migrate(pool, files): number
     }
     class SecretReencryption <<at startup, *_encrypted columns>> {
-      +ReencryptSecrets(ctx, pool, box): int
+      +reencryptSecrets(pool, box): number
     }
     class PgNotifyBroker <<LISTEN / NOTIFY>>
   }
@@ -530,17 +532,11 @@ package "Infrastructure  (internal/infra)" as I #ECEFF1 {
     class IMAPMailboxReader <<Adapter>>
     class NetDNSResolver
   }
-  package "Metrics   operators only, off by default" as M #ECEFF1 {
-    class PrometheusMetrics <<Adapter>> {
-      +ObserveRequest(...)
-      +Handler(): GET /metrics
-    }
-  }
   package "Security and time" as S #ECEFF1 {
     class AESGCMSecretBox <<HKDF-derived keys>> {
       -current: Key
       -previous: Key[]
-      +Reseal(enc): Encrypted
+      +reseal(enc): Encrypted
     }
     class Argon2idHasher <<bounded concurrency>>
     class HMACAccessTokens <<HS256 JWT, HKDF-derived key>>
@@ -679,7 +675,6 @@ EmailSender <|........ SMTPEmailSender
 MailboxReader <|........ IMAPMailboxReader
 DNSResolver <|........ NetDNSResolver
 SecretBox <|........ AESGCMSecretBox
-RequestObserver <|.. PrometheusMetrics
 PasswordHasher <|........ Argon2idHasher
 AccessTokens <|........ HMACAccessTokens
 Clock <|........ SystemClock
@@ -706,5 +701,8 @@ legend right
   bearer tokens (no cookies), CORS allow-list, same rate limits; no private endpoint
   ----
   AI-written messages are marked in machine-readable form (AI Act, Art. 50)
+  ----
+  <b>Notation</b>  TypeScript: ports are interfaces; methods that do I/O return a Promise
+  and report failures as typed errors; streams are AsyncIterable
 endlegend
 @enduml

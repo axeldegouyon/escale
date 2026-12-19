@@ -1,6 +1,6 @@
 # Escale API
 
-For host developers who build on Escale. The contract is [`api/openapi.yaml`](../../api/openapi.yaml) (OpenAPI 3.1): the server code is generated from it, every request is validated against it, and CI fails when a route is missing from it. Escale's own web apps use the same public API, with no private endpoint.
+For host developers who build on Escale. The contract is [`api/openapi.yaml`](../../api/openapi.yaml) (OpenAPI 3.1): the server's and the SDK's TypeScript types are generated from it, every request is validated against it, and CI fails when a route is missing from it. Escale's own web apps use the same public API, with no private endpoint.
 
 ## Conventions
 

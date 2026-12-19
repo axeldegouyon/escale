@@ -2,7 +2,7 @@
 
 ## Objective
 
-**Status: validated by the maintainer on 8 Dec 2026; open to revision during development.** Escale is an open-source (MIT), self-hosted support engine that answers most customer questions instantly through an AI assistant, turns real problems into tracked tickets, and publishes announcements, for one application per installation: the **host app**. The host app is either an external application that integrates Escale headless, with its own pages on the API and JS SDK, or Escale's own default web app.
+**Status: validated by the maintainer on 8 Dec 2026; open to revision during development.** Escale is an open-source (MIT), self-hosted support engine that answers most customer questions instantly through an AI assistant, turns real problems into tracked tickets, publishes announcements and a FAQ, for one application per installation: the **host app**. The host app is either an external application that integrates Escale headless, with its own pages on the API and JS SDK, or Escale's own default web app.
 
 ### Problem
 
@@ -12,9 +12,9 @@ A small SaaS team needs support that answers most questions at once and handles 
 
 | Role | Who | What they do in Escale |
 | --- | --- | --- |
-| Customer | A user of the host app | Chats with the assistant, reports a problem as a ticket, follows tickets and announcements |
+| Customer | A user of the host app | Reads the FAQ, chats with the assistant, reports a problem as a ticket, follows tickets and announcements |
 | Agent | A member of the host's support team | Answers tickets, writes internal notes, closes tickets |
-| Administrator | Whoever runs support for the host | Sets up email, AI, knowledge base, announcements, theme, languages, users |
+| Administrator | Whoever runs support for the host | Sets up email, AI, knowledge base and FAQ, announcements, theme, languages, users |
 | Host developer | The developer integrating Escale into the host app | Uses the API, webhooks and JS SDK; exposes context and tools |
 | Operator | Whoever installs and maintains the server (often the administrator) | Installs, upgrades, backs up |
 | AI assistant | System actor | Answers chats, detects important problems, replies to tickets when confident |
@@ -28,6 +28,9 @@ The model follows Stripe's support centre: an assistant chat first, then a track
 3. **Ticket list:** active and closed tickets; the customer opens one, reads the history, replies, attaches files, closes or reopens it.
 4. **Notification:** an email goes to the customer when a person or the AI assistant replies to a ticket.
 5. **Announcements:** incidents and news posted by the administrator, shown on a page and as a banner in the widget.
+6. **FAQ:** the published knowledge base articles, browsed and searched by anyone; the same articles ground the assistant's answers.
+
+Escale does customer support, announcements and the FAQ, and nothing else: no CRM, marketing, community forum or status monitoring.
 
 Chat history is optional: the administrator chooses whether chats are kept for a set period and shown under "Recent chats".
 
@@ -44,9 +47,9 @@ Chat history is optional: the administrator chooses whether chats are kept for a
 
 ### Scope of version 1
 
-**In:** assistant chat over the knowledge base and host tools; ticket creation (explicit, or detected in chat); ticket list and conversation with files, close and reopen; reply emails and email intake; announcements; admin inbox, ticket view, knowledge base, announcements and settings; themes; French and English; REST API, webhooks and JS SDK; GDPR access and erasure.
+**In:** assistant chat over the knowledge base and host tools; ticket creation (explicit, or detected in chat); ticket list and conversation with files, close and reopen; reply emails and email intake; announcements; FAQ; admin inbox, ticket view, knowledge base, announcements and settings; themes; French and English; REST API, webhooks and JS SDK; GDPR access and erasure.
 
-**Out:** phone and SMS; social channels; a hosted multi-tenant version; monitoring-driven status pages; marketing email; AI that performs actions (tools stay read-only).
+**Out:** anything beyond support, announcements and the FAQ (CRM, sales, community forum); phone and SMS; social channels; a hosted multi-tenant version; monitoring-driven status pages; marketing email; AI that performs actions (tools stay read-only).
 
 ### Constraints
 
@@ -57,7 +60,8 @@ Chat history is optional: the administrator chooses whether chats are kept for a
 | Scaling | Stateless application instances behind a load balancer; PostgreSQL as the only required store; file storage on local disk or any S3-compatible service |
 | Paid services | None apart from LLM APIs |
 | LLM access | Provider-agnostic and switchable in settings, without code changes: any OpenAI-compatible endpoint (OpenAI, DeepInfra, Sail Research, local models) or any Anthropic-compatible endpoint (Anthropic's Messages API, and providers that serve it), each set by base URL, API key and model. Each task (chat answers, problem detection, embeddings) can use its own provider and model, with an optional fallback provider |
-| Stack | Back end in Go (single binary, web app embedded); JS SDK and web app in TypeScript, with SDK types generated from the OpenAPI spec. Decided 8 Dec 2026 |
+| Stack | TypeScript end to end: server on Node.js 26 LTS (one container image serving the API and the built web apps), JS SDK and web apps, with types generated from the OpenAPI spec for the server and the SDK. Decided 18 Dec 2026, replacing the Go server decided 8 Dec 2026 |
+| Dependencies | npm supply-chain risk managed by design: few runtime packages, none allowed to run install scripts, versions installed only once 7 days old and without a trust downgrade, lockfile frozen, SDK published from CI with provenance. Rules in [architecture.md](architecture.md#dependencies-and-the-npm-supply-chain) |
 | Team | The maintainer with AI coding agents |
 | Timeline | A usable core for a first headless host app first; no hard deadline |
 
@@ -74,7 +78,8 @@ Escale stores personal data: names, email addresses, messages and attached files
 
 | Topic | Decision |
 | --- | --- |
-| Back-end language | Go for the server; TypeScript for the JS SDK and web app |
+| Metrics | Decided 18 Dec 2026: no Prometheus endpoint, which is more than a single-tenant install needs. JSON logs (route, status, duration) and the health probes cover operations; a metrics exporter returns as a new story if operators ask for one |
+| Back-end language | Revised 18 Dec 2026. TypeScript on Node.js for the server, like the SDK and web apps. At 1M requests a month (about 0.4 a second) performance does not decide; one language for the maintainer and the AI agents, and API types shared by server and SDK, do. The cost is npm's supply-chain risk, accepted with the controls of the Dependencies constraint. Replaces Go for the server (8 Dec 2026) |
 | Anonymous visitors | Revised 11 Dec 2026. The web app has two sides. Visitors see the announcements, chat with the assistant and can send a message to the support team by email, behind a CAPTCHA whose provider is configurable. Signed-in customers also create and follow tickets |
 | Self-service target | No numeric target; measured in reports |
 | Default LLM provider | None preset: setup asks for a provider (OpenAI, DeepInfra, Sail Research or a custom OpenAI-compatible URL) and shows whether it offers a data-processing agreement |
@@ -82,7 +87,7 @@ Escale stores personal data: names, email addresses, messages and attached files
 
 ## Backlog
 
-**Status: validated by the maintainer on 8 Dec 2026; open to revision during development.** 51 technical user stories in one ordered backlog, with no releases: work follows the overview table as far as each day allows. Because a host app may integrate headless, the API, the JS SDK and the server-side features come before the native customer pages. Priorities use MoSCoW (Must, Should, Could, Won't); acceptance criteria use Given / When / Then.
+**Status: validated by the maintainer on 8 Dec 2026; open to revision during development.** 52 technical user stories in one ordered backlog, with no releases: work follows the overview table as far as each day allows. Because a host app may integrate headless, the API, the JS SDK and the server-side features come before the native customer pages. Priorities use MoSCoW (Must, Should, Could, Won't); acceptance criteria use Given / When / Then.
 
 ### Overview
 
@@ -90,7 +95,7 @@ Build order follows the table: dependencies first, then priority (Must, Should, 
 
 | ID | Story | Priority | Depends on |
 | --- | --- | --- | --- |
-| US-01 | Single-binary skeleton and container | Must | — |
+| US-01 | Server skeleton and container | Must | — |
 | US-02 | Configuration and secrets | Must | 01 |
 | US-03 | Persistence and migrations | Must | 01 |
 | US-05 | API contract | Must | 01 |
@@ -116,12 +121,13 @@ Build order follows the table: dependencies first, then priority (Must, Should, 
 | US-34 | Agent alerts for new tickets | Must | 33 |
 | US-37 | Manage announcements | Must | 08 |
 | US-38 | Announcements page | Must | 37 |
+| US-52 | FAQ | Must | 15, 16 |
 | US-29 | Agent inbox | Must | 08, 23 |
 | US-30 | Agent ticket view | Must | 26, 29 |
 | US-43 | Admin settings | Must | 08, 13, 33 |
 | US-46 | GDPR export and erasure | Must | 10, 12, 23 |
 | US-11 | Visitor chat and contact form | Must | 07, 10, 33 |
-| US-41 | Customer web app | Must | 17, 25, 26, 38, 40 |
+| US-41 | Customer web app | Must | 17, 25, 26, 38, 40, 52 |
 | US-20 | Host tools | Should | 12, 17 |
 | US-21 | Host customer context | Should | 10, 12 |
 | US-45 | Signed webhooks | Should | 06, 12 |
@@ -146,14 +152,16 @@ Won't in v1: phone and SMS, social channels, hosted multi-tenant version, monito
 
 ### Foundation and identity
 
-**US-01 Single-binary skeleton and container** — Must · Depends on: none
+**US-01 Server skeleton and container** — Must · Depends on: none
 
-As the operator, I want Escale as one binary and one container image with the web app inside, so that installing takes minutes on a small server.
+As the operator, I want Escale as one container image with the server and the web apps inside, so that installing takes minutes on a small server.
 
 - Given a fresh 1 vCPU, 1 GB server with Docker, when `docker compose up` runs, then Escale and PostgreSQL start and the health endpoint answers within 5 minutes.
-- Given the binary started without a database URL, when it boots, then it exits with a clear message and a non-zero code.
+- Given the server started without a database URL, when it boots, then it exits with a clear message and a non-zero code.
+- Given a dependency that declares an install script, when it is added, then `pnpm install` fails until the script is explicitly allowed or denied.
+- Given a package version published less than 7 days ago, when the lockfile is resolved, then that version is not installed.
 
-*Technical:* Go module (`cmd/escale`, `internal/...`); web app built with Vite and embedded with `go:embed`; multi-stage Dockerfile, minimal image. *Security/privacy:* runs as a non-root user; no debug endpoints in release builds; dependencies pinned (`go.sum`, lockfile) and scanned in CI (`govulncheck`, npm audit).
+*Technical:* pnpm workspace (`server/`, `web/*`); the server runs its TypeScript directly on Node.js 26 (type stripping), checked by `tsc --noEmit` in CI; web apps built with Vite and copied into the image; multi-stage Dockerfile, minimal Node.js image. *Security/privacy:* runs as a non-root user on a read-only file system with the Node.js permission model on; no debug endpoints in release builds; the supply-chain settings of `pnpm-workspace.yaml` (no build scripts, 7-day release age, trust policy, no exotic sources) in place from the first commit; lockfile frozen in CI and in the image build; `pnpm audit --prod` in CI.
 
 **US-02 Configuration and secrets** — Must · Depends on: US-01
 
@@ -162,7 +170,7 @@ As the operator, I want configuration from environment variables and secrets sto
 - Given a missing required variable, when Escale starts, then it names the variable and exits.
 - Given an LLM key saved in settings, when the database is read directly, then only ciphertext is visible.
 
-*Technical:* typed config struct validated at boot; one master key from the environment encrypts stored secrets (AES-256-GCM); `.env.example` committed. *Security/privacy:* secrets never logged or returned by the API (write-only fields); key rotation documented.
+*Technical:* typed configuration object, validated against a schema at boot; one master key from the environment encrypts stored secrets (AES-256-GCM); `.env.example` committed. *Security/privacy:* secrets never logged or returned by the API (write-only fields); key rotation documented.
 
 **US-03 Persistence and migrations** — Must · Depends on: US-01
 
@@ -171,16 +179,16 @@ As a developer, I want versioned database migrations and repositories, so that t
 - Given a new version, when Escale starts, then pending migrations run once, inside a transaction, before traffic is served.
 - Given two instances starting together, when migrations run, then a database lock lets only one apply them.
 
-*Technical:* PostgreSQL 16+ with pgvector; SQL migrations embedded in the binary; repository interfaces in the domain, PostgreSQL implementations in infrastructure. *Security/privacy:* parameterized queries only; the database user has no superuser rights.
+*Technical:* PostgreSQL 16+ with pgvector; SQL migrations shipped in the image and applied by a small runner of our own; repository interfaces in the domain, PostgreSQL implementations in infrastructure. *Security/privacy:* parameterized queries only; the database user has no superuser rights.
 
 **US-04 Observability** — Must · Depends on: US-01
 
-As the operator, I want structured logs, request IDs, health checks and metrics, so that I can see and fix problems quickly.
+As the operator, I want structured logs, request IDs and health checks, so that I can see and fix problems quickly.
 
 - Given any request, when it is logged, then the log line is JSON with a request ID, route, status and duration.
 - Given the database is down, when `/readyz` is called, then it returns 503 while `/healthz` still returns 200.
 
-*Technical:* `log/slog`; Prometheus metrics endpoint, off by default. *Security/privacy:* logs carry IDs, never message bodies, emails, tokens or keys.
+*Technical:* a small JSON logger with the request ID carried by `AsyncLocalStorage`; no metrics endpoint: request counts and durations come from the logs. *Security/privacy:* logs carry IDs, never message bodies, emails, tokens or keys.
 
 **US-05 API contract** — Must · Depends on: US-01
 
@@ -279,7 +287,7 @@ As an administrator, I want to connect any Anthropic-compatible provider (Anthro
 
 **US-15 Knowledge base articles** — Must · Depends on: US-03, US-08
 
-As an administrator, I want to write and translate help articles, and import them through the API, so that the assistant has trusted answers.
+As an administrator, I want to write and translate help articles, and import them through the API, so that customers (FAQ, US-52) and the assistant share the same trusted answers.
 
 - Given an article in French and English, when a customer asks in English, then the English version is used.
 - Given an article is unpublished, when the assistant searches, then it is not found.
@@ -295,6 +303,17 @@ As the assistant, I want to find the passages that answer a question, so that an
 - Given the embedding model changes, when the admin confirms, then the index is rebuilt in the background and search keeps working on the old index until done.
 
 *Technical:* PostgreSQL full-text search plus pgvector; index records the embedding model.
+
+**US-52 FAQ** — Must · Depends on: US-15, US-16
+
+As a customer or a visitor, I want to browse and search the published help articles in my language, so that I can find an answer myself, without chatting or waiting.
+
+- Given published articles, when the FAQ is fetched without a session, then it lists them grouped by tag, in the requested language, falling back to the default language when a translation is missing.
+- Given a search, when I type a few words, then matching articles come back from full-text search, ranked, with no call to an LLM.
+- Given an article is unpublished or deleted, when the FAQ or one of its links is opened, then it is no longer listed and its page answers 404.
+- Given an article page, when I find no answer, then it offers the chat with the assistant.
+
+*Technical:* the same articles as the assistant's knowledge base (US-15): one source, two uses. Public read-only operations (`security: []`) in the contract and the SDK; full-text search only, through the index of US-16; answers cacheable for 60 s. *Security/privacy:* only published articles and their translations are exposed, never tags or fields meant for staff; Markdown rendered with the sanitizer of US-15; search rate-limited like any public endpoint. Every published article is public, since the assistant may quote any of them to any visitor.
 
 **US-17 Assistant chat** — Must · Depends on: US-10, US-13, US-16
 
@@ -496,20 +515,20 @@ As a host developer, I want a typed TypeScript SDK generated from the OpenAPI sp
 - Given the SDK opens a live stream (a chat answer or ticket updates), when it connects, then it sends the access token in the Authorization header through a fetch stream, never in the URL, since the browser's EventSource cannot send headers.
 - Given a route the server exposes, when CI compares the router with the OpenAPI spec, then any undocumented route fails the build.
 
-*Technical:* published as `@escale/sdk` on npm, with chat streaming helpers. *Security/privacy:* the SDK never holds API keys, only customer session tokens; publishing uses npm provenance and 2FA.
+*Technical:* published as `@escale/sdk` on npm, with chat streaming helpers; no runtime dependencies, so a host app installs one package. *Security/privacy:* the SDK never holds API keys, only customer session tokens; published only from CI through npm trusted publishing (OIDC, no long-lived token) with provenance; maintainer accounts use two-factor authentication.
 
-**US-41 Customer web app** — Must · Depends on: US-17, US-25, US-26, US-38, US-40
+**US-41 Customer web app** — Must · Depends on: US-17, US-25, US-26, US-38, US-40, US-52
 
-As a customer, I want a fast, modern web app with the chat, my tickets and the announcements, in my language and in light or dark mode, so that I get help from any device.
+As a customer, I want a fast, modern web app with the chat, my tickets, the announcements and the FAQ, in my language and in light or dark mode, so that I get help from any device.
 
-The app has two sides: visitors see the announcements, the chat and the contact form (US-11); signed-in customers also see their tickets.
+The app has two sides: visitors see the announcements, the FAQ, the chat and the contact form (US-11); signed-in customers also see their tickets.
 
 - Given a phone on a 4G connection, when the app first loads, then it is usable within 2 s and the JavaScript bundle stays under 150 KB compressed.
 - Given my browser language is French, when I open the app, then it is in French, and I can switch to English.
 - Given keyboard-only use, when I go through chat and tickets, then everything works and contrast meets WCAG 2.2 AA.
 - Given the customer and admin apps are served from a different origin than the API, when the end-to-end tests run, then they all pass: the apps need nothing an external client could not get.
 
-*Technical:* TypeScript, small framework chosen in the architecture step; translations in JSON files open to contributors. *Security/privacy:* strict Content Security Policy; no third-party scripts or trackers.
+*Technical:* TypeScript, Preact and Vite, on `@escale/sdk` only; translations in JSON files open to contributors. *Security/privacy:* strict Content Security Policy; no third-party scripts or trackers.
 
 **US-42 Embeddable widget** — Should · Depends on: US-17, US-38, US-40
 

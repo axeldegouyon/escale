@@ -2,37 +2,34 @@
 
 ## Guides
 
-| Guide | Content |
+| Path | Content |
 | --- | --- |
-| [Operations](guides/operations.md) | Install with Docker Compose, configure, rotate the master key, read metrics and health probes, use your own PostgreSQL |
-| [API](guides/api.md) | Errors, validation, limits, pagination, request IDs |
+| [guides/operations.md](guides/operations.md) | Running Escale: installation with Docker Compose, configuration, master key and its rotation, health probes, using your own PostgreSQL |
+| [guides/api.md](guides/api.md) | The REST API's conventions: errors, validation, limits, pagination, request IDs |
+
+Developers start with [CONTRIBUTING.md](../CONTRIBUTING.md) at the root of the repository.
 
 ## References
 
-| Reference | Content |
+What to build, in what order, and how it is structured. These documents are the shared reference during development. When the code has to diverge from them, the matching document is updated in the same change.
+
+| Path | Content |
 | --- | --- |
-| [Backlog](references/backlog.md) | Objective statement (problem, roles, interaction model, success criteria, scope, constraints, data and regulation, decisions) and 51 user stories with acceptance criteria, security and privacy notes, priority and dependencies |
-| [Architecture](references/architecture.md) | Overview, web apps as ordinary API clients, patterns and their reasons, technical choices, package layout, critical flow, story-to-class traceability, feasibility findings |
-| [Database](references/database.md) | Logical data model: migrations story by story, conventions, tables by module, personal data and its deletion, decisions |
+| [references/backlog.md](references/backlog.md) | Objective statement (problem, roles, interaction model, success criteria, scope, constraints, data and regulation, decisions) and the 52 user stories with acceptance criteria, security and privacy notes, priority and dependencies |
+| [references/architecture.md](references/architecture.md) | Architecture overview, the rule that Escale's own web apps are ordinary API clients, patterns and their reasons, technical choices, package layout, critical flow, story-to-class traceability, feasibility findings |
+| [references/database.md](references/database.md) | Data model: how the migrations build the database story by story, conventions and their reasons, tables by module, where personal data lives and when it is deleted, decisions |
 
 ## Diagrams
 
-| Diagram | Image | Source |
-| --- | --- | --- |
-| Class diagram | [images/class-diagram.png](images/class-diagram.png) | [diagrams/class-diagram.puml](diagrams/class-diagram.puml) |
-| Logical data model | [images/logical-data-model.png](images/logical-data-model.png) | [diagrams/logical-data-model.puml](diagrams/logical-data-model.puml) |
-| Sequence chat to ticket | [images/sequence-chat-to-ticket.png](images/sequence-chat-to-ticket.png) | [diagrams/sequence-chat-to-ticket.puml](diagrams/sequence-chat-to-ticket.puml) |
-
-To render diagrams:
+| Path | Content |
+| --- | --- |
+| [diagrams/logical-data-model.puml](diagrams/logical-data-model.puml) | Logical data model: entities, attributes, keys and relationships, grouped by module |
+| [diagrams/class-diagram.puml](diagrams/class-diagram.puml) | UML class diagram: clients, layers, ports, adapters, patterns, trust boundaries |
+| [diagrams/sequence-chat-to-ticket.puml](diagrams/sequence-chat-to-ticket.puml) | Sequence diagram of the critical flow: sign-in, chat answer, ticket from chat, reply email |
 
 ```sh
-make diagrams
-```
-
-Or:
-
-```sh
-plantuml -tpng -DPLANTUML_LIMIT_SIZE=16384 -o ../images/ docs/diagrams/*.puml
+pnpm diagrams
+# or: plantuml -tpng -DPLANTUML_LIMIT_SIZE=16384 -o ../images docs/diagrams/*.puml
 ```
 
 The size limit is needed because the class diagram is larger than PlantUML's default 4096-pixel cap.
