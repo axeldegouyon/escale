@@ -1,3 +1,42 @@
-AI agent settings
-.claude
-.agent
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+web/*/dist/
+*.tsbuildinfo
+.vite/
+
+# Local configuration and secrets: only the example is committed
+.env
+.env.*
+!.env.example
+
+# Test reports and coverage
+coverage/
+.nyc_output/
+playwright-report/
+test-results/
+blob-report/
+
+# Local data, such as attachments stored on disk
+/data/
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# AI agent settings
+.claude/
+.agent/

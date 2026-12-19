@@ -1,0 +1,21 @@
+# Dependencies and build outputs
+node_modules/
+dist/
+web/*/dist/
+coverage/
+.vite/
+playwright-report/
+test-results/
+blob-report/
+
+# Lockfile
+pnpm-lock.yaml
+
+# Generated code
+server/src/infra/postgres/db.d.ts
+
+# Local configuration and AI agent settings
+.env
+.env.*
+.claude/
+.agent/

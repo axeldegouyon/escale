@@ -5,7 +5,7 @@
 **The self-hosted support engine that answers first.**
 
 [![CI](https://github.com/axeldegouyon/escale/actions/workflows/ci.yml/badge.svg)](https://github.com/axeldegouyon/escale/actions/workflows/ci.yml)
-[![Go version](https://img.shields.io/github/go-mod/go-version/axeldegouyon/escale)](go.mod)
+[![Node.js version](https://img.shields.io/badge/node-26-339933.svg)](.node-version)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [Quick start](#quick-start) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
@@ -13,7 +13,7 @@
 </div>
 
 > [!IMPORTANT]
-> Escale is in early development and not ready for production. The features below are being built story by story, in the order of the [backlog](docs/backlog.md).
+> Escale is in early development and not ready for production.
 
 ## Why Escale
 
@@ -30,7 +30,6 @@ Escale puts an AI assistant first, keeps tickets and announcements in the same p
 - 🤖 **Bring your own LLM**: any OpenAI-compatible or Anthropic-compatible provider, chosen per task, with a fallback and a budget cap.
 - 🧩 **Headless by design**: a REST API described by OpenAPI, a typed JavaScript SDK and signed webhooks.
 - 🔒 **Privacy built in**: minimal personal data, encrypted secrets and files, GDPR export and erasure.
-- 🌍 **Yours to brand**: Multilingual, light and dark modes, your logo and colours.
 
 ## Quick start
 
@@ -43,7 +42,7 @@ cp .env.example .env   # then set the passwords and the master key it lists
 docker compose up -d --build --wait
 ```
 
-Escale serves on `http://127.0.0.1:8080`. The [operations guide](docs/operations.md) covers the first administrator, the configuration, TLS, backups of the master key and metrics.
+Escale serves on `http://127.0.0.1:8080`. The [operations guide](docs/guides/operations.md) covers the first administrator, the configuration, backups and rotation of the master key, health probes and using your own PostgreSQL.
 
 ## Documentation
 
