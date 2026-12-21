@@ -9,8 +9,6 @@ skinparam linetype polyline
 skinparam nodesep 18
 skinparam ranksep 70
 skinparam shadowing false
-skinparam legendBackgroundColor #FFFFFF
-skinparam legendBorderColor #B0BEC5
 skinparam packageStyle rectangle
 skinparam classAttributeIconSize 0
 skinparam defaultFontSize 12
@@ -758,7 +756,7 @@ Clock <|........ SystemClock
 CaptchaVerifier <|........ SiteverifyCaptcha
 
 legend right
-  <b>Reading the diagram</b>
+  <b>Color</b>
   <back:#F3E5F5><color:#F3E5F5>MMMM</color></back> Composition root: the only place that knows concrete adapters
   <back:#E3F2FD><color:#E3F2FD>MMMM</color></back> Presentation: REST API, SSE, MCP, middleware (no user interface)
   <back:#E8F5E9><color:#E8F5E9>MMMM</color></back> Application: use cases; depend on ports through field types

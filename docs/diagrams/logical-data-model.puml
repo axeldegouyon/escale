@@ -832,4 +832,22 @@ tool_connectors ||--o{ data_policies : connector_id
 data_policies |o--o| tool_connectors : published_policy_id
 data_policies ||--o{ data_resources : policy_id
 
+legend right
+  <b>Color</b>
+  <back:#E3F2FD><color:#E3F2FD>MMMM</color></back> Identity: staff, customers, authentication and sessions
+  <back:#F3E5F5><color:#F3E5F5>MMMM</color></back> Settings: instance, email, host and theme configuration
+  <back:#EDE7F6><color:#EDE7F6>MMMM</color></back> LLM access: providers, model routing and usage
+  <back:#FFEBEE><color:#FFEBEE>MMMM</color></back> Tools: connectors, data policies, tool versions and execution
+  <back:#E0F7FA><color:#E0F7FA>MMMM</color></back> Agents and conversations: profiles, procedures, runs and messages
+  <back:#E8F5E9><color:#E8F5E9>MMMM</color></back> Knowledge: collections, documents, chunks and embeddings
+  <back:#FFF8E1><color:#FFF8E1>MMMM</color></back> Tickets: support workflows, messages, events and attachments
+  <back:#FFF3E0><color:#FFF3E0>MMMM</color></back> Email and webhooks: communications and external event delivery
+  <back:#ECEFF1><color:#ECEFF1>MMMM</color></back> Audit, privacy and platform: traceability, privacy requests and background jobs
+  --
+  <b>Notation</b>
+  PK Primary key
+  FK Foreign key
+  UK Unique constraint
+endlegend
+
 @enduml

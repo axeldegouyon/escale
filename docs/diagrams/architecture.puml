@@ -97,4 +97,13 @@ TIX --> DB
 KB --> DB
 AUD --> DB
 
+legend right
+  <b>Color</b>
+  <back:#FFF3E0><color:#FFF3E0>MMMM</color></back> External systems, clients and data crossing trust boundaries
+  <back:#FFF8E1><color:#FFF8E1>MMMM</color></back> Optional Escale Web template: customer app, admin app and chat widget
+  <back:#E3F2FD><color:#E3F2FD>MMMM</color></back> Public API endpoints: REST, SSE, SDK and MCP entry points
+  <back:#E8F5E9><color:#E8F5E9>MMMM</color></back> Agent runtime, guards and core application services
+  <back:#FFEBEE><color:#FFEBEE>MMMM</color></back> Tool gateway: security policies, approvals, audit and guarded execution
+endlegend
+
 @enduml
