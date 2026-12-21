@@ -2,34 +2,39 @@
 
 ## Guides
 
-| Path | Content |
+| Guide | Content |
 | --- | --- |
-| [guides/operations.md](guides/operations.md) | Running Escale: installation with Docker Compose, configuration, master key and its rotation, health probes, using your own PostgreSQL |
-| [guides/api.md](guides/api.md) | The REST API's conventions: errors, validation, limits, pagination, request IDs |
+| [Operations](guides/operations.md) | Run Escale: installation with Docker Compose (Core, Web template, PostgreSQL), configuration, master key and its rotation, health probes, using your own PostgreSQL |
+| [API](guides/api.md) | Host developer reference: Core surfaces (API, webhooks, SDK), REST API conventions (errors, validation, limits, pagination, request IDs), authentication, agents, tools and actions |
 
-Developers start with [CONTRIBUTING.md](../CONTRIBUTING.md) at the root of the repository.
+Developers should start with [CONTRIBUTING.md](../CONTRIBUTING.md) at the root of the repository.
 
 ## References
 
-What to build, in what order, and how it is structured. These documents are the shared reference during development. When the code has to diverge from them, the matching document is updated in the same change.
-
-| Path | Content |
+| Reference | Content |
 | --- | --- |
-| [references/backlog.md](references/backlog.md) | Objective statement (problem, roles, interaction model, success criteria, scope, constraints, data and regulation, decisions) and the 52 user stories with acceptance criteria, security and privacy notes, priority and dependencies |
-| [references/architecture.md](references/architecture.md) | Architecture overview, the rule that Escale's own web apps are ordinary API clients, patterns and their reasons, technical choices, package layout, critical flow, story-to-class traceability, feasibility findings |
-| [references/database.md](references/database.md) | Data model: how the migrations build the database story by story, conventions and their reasons, tables by module, where personal data lives and when it is deleted, decisions |
+| [Backlog](references/backlog.md) | Objective statement (problem, roles, interaction model, success criteria, scope, constraints, data and regulation, decisions) and 63 user stories covering the Core and Web template, with acceptance criteria, security and privacy notes, priority and dependencies |
+| [Architecture](references/architecture.md) | Architecture overview, trust boundaries, tool security model (policy pipeline, confirmations, bindings), Escale Core and Web template, template-as-API-client principle, procedures, patterns, technical choices, npm supply chain, package layout, critical flow, story-to-class traceability, feasibility findings |
+| [Database](references/database.md) | Data model: how migrations build the database story by story, conventions and their rationale, tables by module, personal data and deletion, design decisions |
 
 ## Diagrams
 
-| Path | Content |
-| --- | --- |
-| [diagrams/logical-data-model.puml](diagrams/logical-data-model.puml) | Logical data model: entities, attributes, keys and relationships, grouped by module |
-| [diagrams/class-diagram.puml](diagrams/class-diagram.puml) | UML class diagram: clients, layers, ports, adapters, patterns, trust boundaries |
-| [diagrams/sequence-chat-to-ticket.puml](diagrams/sequence-chat-to-ticket.puml) | Sequence diagram of the critical flow: sign-in, chat answer, ticket from chat, reply email |
+| Diagram | Image | Source |
+| --- | --- | --- |
+| Logical data model | [images/logical-data-model.png](images/logical-data-model.png) | [diagrams/logical-data-model.puml](diagrams/logical-data-model.puml) |
+| Architecture | [images/architecture.png](images/architecture.png) | [diagrams/architecture.puml](diagrams/architecture.puml) |
+| Class diagram | [images/class-diagram.png](images/class-diagram.png) | [diagrams/class-diagram.puml](diagrams/class-diagram.puml) |
+
+To render diagrams:
 
 ```sh
-pnpm diagrams
-# or: plantuml -tpng -DPLANTUML_LIMIT_SIZE=16384 -o ../images docs/diagrams/*.puml
+make diagrams
+````
+
+Or:
+
+```sh
+plantuml -tpng -DPLANTUML_LIMIT_SIZE=16384 -o ../images/ docs/diagrams/*.puml
 ```
 
 The size limit is needed because the class diagram is larger than PlantUML's default 4096-pixel cap.

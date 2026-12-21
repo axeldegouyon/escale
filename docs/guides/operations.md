@@ -16,7 +16,7 @@ docker compose up -d --build --wait
 curl http://127.0.0.1:8080/readyz
 ```
 
-Docker Compose starts PostgreSQL (with pgvector) and Escale, applies the database migrations, then serves on `127.0.0.1:8080`. Before opening Escale to the Internet, put a reverse proxy that terminates TLS in front of it.
+Docker Compose starts PostgreSQL (with pgvector), Escale Core (`escale-core`, the API on `127.0.0.1:8080`) and the Escale Web template (`escale-web`, the customer and admin apps and the widget on `127.0.0.1:8081`), and the Core applies the database migrations. A headless installation removes the `web` service: the Core does not need it. Before opening Escale to the Internet, put a reverse proxy that terminates TLS in front of both, and add the template's public origin to the Core's CORS allow-list.
 
 Stop the stack with `docker compose down`; the data stays in the `postgres-data` volume.
 
@@ -25,10 +25,10 @@ Stop the stack with `docker compose down`; the data stays in the `postgres-data`
 On a first start, no one can sign in, and Escale logs a warning saying so. Create the first administrator from the server, with the `setup-link` operator command:
 
 ```sh
-docker compose exec escale node server/src/cli.ts setup-link --email ana@example.com --name "Ana Martin" --url https://support.example.com
+docker compose exec core node core/server/src/cli.ts setup-link --email ana@example.com --name "Ana Martin" --url https://support.example.com
 ```
 
-`--url` is the address where staff open Escale (`http://localhost:8080` by default); `--language` sets the administrator's language, `en` (default) or `fr`. The command prints a link, valid 24 hours and usable once, that sets the administrator's password. Running it again gives a new link and voids the previous ones, even one made for another email after a typo. Once an administrator can sign in, the command refuses and every setup link stops working: administrators create the other accounts, each with an invitation link valid 7 days, and can issue a new link to a member who lost their password.
+`--url` is the address of the admin app that the link opens (`http://localhost:8081/admin` with the Web template; a headless installation points it to its own admin page); `--language` sets the administrator's language, `en` (default) or `fr`. The command prints a link, valid 24 hours and usable once, that sets the administrator's password. Running it again gives a new link and voids the previous ones, even one made for another email after a typo. Once an administrator can sign in, the command refuses and every setup link stops working: administrators create the other accounts, each with an invitation link valid 7 days, and can issue a new link to a member who lost their password.
 
 Until the admin app is available, set the password from the link with the API: send the part after `#token=` as the token.
 
@@ -118,4 +118,12 @@ To run Escale without Docker, install Node.js 26 and pnpm (the version pinned in
 
 ## Restricting the server's network access
 
-Escale runs with the Node.js permission model, which limits file access, child processes and native add-ons, but cannot limit network access to some hosts only. To contain a compromised dependency, also limit the container's outbound traffic, with a firewall or a network policy, to what Escale uses: the database, the SMTP and IMAP servers, the LLM providers, the host app, the S3 storage and the CAPTCHA provider, if any.
+Escale runs with the Node.js permission model, which limits file access, child processes and native add-ons, but cannot limit network access to some hosts only. To contain a compromised dependency, also limit the container's outbound traffic, with a firewall or a network policy, to what Escale uses: the database, the SMTP server, the LLM providers, the host app's API and database as reached by the tool connectors, the S3 storage and the CAPTCHA provider, if any.
+
+## Connecting the host app
+
+Agents act in the host app only through connectors that an administrator sets up (see [architecture.md](../references/architecture.md#the-tool-security-model)). Give each connector the least access that its tools need:
+
+- **HTTP connector:** a service credential of the host's API that can do only what the tools do, and the host's API base URL as the only allowed host. A connector refuses private-network addresses unless its "private network" setting is on, which is needed when the host app runs next to Escale on the same network.
+- **Database connector:** two PostgreSQL roles of the host's database. The read role gets `SELECT` on the columns the data policy exposes. The write role gets column-level `UPDATE` (and `INSERT` where the policy allows it) on the writable columns only, and nothing on protected tables such as products, prices, stock or payments. When the policy is published, Escale compares it with these privileges and warns when a role can do more. If the host app already uses row-level security, its policies can read `current_setting('escale.customer_id', true)` and the other `escale.*` settings, which Escale sets in every transaction. The data policy itself is written for each app when Escale is installed for it, with the setup assistant and the example policies for an online store and a SaaS.
+- **Rotation:** a new credential is saved in the connector; the old one stops being used at once. Connector credentials, like every stored secret, are sealed with the master key.
