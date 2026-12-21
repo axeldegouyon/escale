@@ -1,7 +1,7 @@
 @startuml logical-data-model
 ' Escale: logical data model, with PostgreSQL types; docs/references/database.md explains it.
 ' Each story's migration (server/migrations/) creates its tables from this model.
-' * marks a mandatory attribute; PK, FK and UK mark keys.
+' * marks a mandatory attribute; PK and FK mark keys.
 ' The authorship keys (created_by, updated_by, actor_*, author_staff_id, approved_by,
 ' requested_by_api_key_id) and the run links of messages, ticket messages, audit entries
 ' and tool calls (run_id, staff_id, api_key_id) are listed but not drawn, so lines stay readable.
@@ -28,7 +28,7 @@ package "Identity" #E3F2FD {
   entity staff_users {
     * id : uuid <<PK>>
     --
-    * email : email_address <<UK>>
+    * email : email_address <<unique>>
     * name : text
     * role : text
     * language : language_code
@@ -54,7 +54,7 @@ package "Identity" #E3F2FD {
   entity customers {
     * id : uuid <<PK>>
     --
-    external_id : text <<UK>>
+    external_id : text <<unique>>
     email : email_address
     name : text
     * language : language_code
@@ -68,7 +68,7 @@ package "Identity" #E3F2FD {
     --
     staff_id : uuid <<FK>>
     customer_id : uuid <<FK>>
-    * refresh_token_hash : bytea <<UK>>
+    * refresh_token_hash : bytea <<unique>>
     * family_id : uuid
     * signed_in_at : timestamptz
     * auth_time : timestamptz
@@ -81,8 +81,8 @@ package "Identity" #E3F2FD {
     * id : uuid <<PK>>
     --
     * name : text
-    * prefix : text <<UK>>
-    * key_hash : bytea <<UK>>
+    * prefix : text <<unique>>
+    * key_hash : bytea <<unique>>
     * scopes : text[]
     created_by : uuid <<FK>>
     expires_at : timestamptz
@@ -94,7 +94,7 @@ package "Identity" #E3F2FD {
     * id : uuid <<PK>>
     --
     * purpose : text
-    * token_hash : bytea <<UK>>
+    * token_hash : bytea <<unique>>
     staff_id : uuid <<FK>>
     * expires_at : timestamptz
     used_at : timestamptz
@@ -179,7 +179,7 @@ package "LLM access" #EDE7F6 {
   entity llm_providers {
     * id : uuid <<PK>>
     --
-    * name : text <<UK>>
+    * name : text <<unique>>
     * kind : text
     * base_url : text
     api_style : text
@@ -218,7 +218,7 @@ package "Tools" #FFEBEE {
   entity tool_connectors {
     * id : uuid <<PK>>
     --
-    * name : text <<UK>>
+    * name : text <<unique>>
     * kind : text
     base_url : text
     * allowed_hosts : text[]
@@ -264,7 +264,7 @@ package "Tools" #FFEBEE {
   entity tools {
     * id : uuid <<PK>>
     --
-    * name : text <<UK>>
+    * name : text <<unique>>
     * kind : text
     connector_id : uuid <<FK>>
     published_version_id : uuid <<FK>>
@@ -321,7 +321,7 @@ package "Tools" #FFEBEE {
   entity pending_actions {
     * id : uuid <<PK>>
     --
-    * tool_call_id : uuid <<FK, UK>>
+    * tool_call_id : uuid <<FK, unique>>
     * conversation_id : uuid <<FK>>
     ticket_id : uuid <<FK>>
     * status : text
@@ -330,7 +330,7 @@ package "Tools" #FFEBEE {
     * card : jsonb
     * needs_approval : boolean
     * needs_step_up : boolean
-    * idempotency_key : uuid <<UK>>
+    * idempotency_key : uuid <<unique>>
     confirmed_at : timestamptz
     approved_by : uuid <<FK>>
     approved_at : timestamptz
@@ -345,7 +345,7 @@ package "Agents and conversations" #E0F7FA {
   entity agent_profiles {
     * id : uuid <<PK>>
     --
-    * audience : text <<UK>>
+    * audience : text <<unique>>
     published_version_id : uuid <<FK>>
     * created_at : timestamptz
     * updated_at : timestamptz
@@ -389,7 +389,7 @@ package "Agents and conversations" #E0F7FA {
   entity topics {
     * id : uuid <<PK>>
     --
-    * name : text <<UK>>
+    * name : text <<unique>>
     description : text
     * status : text
     merged_into_id : uuid <<FK>>
@@ -470,7 +470,7 @@ package "Knowledge" #E8F5E9 {
   entity knowledge_collections {
     * id : uuid <<PK>>
     --
-    * name : text <<UK>>
+    * name : text <<unique>>
     description : text
     * created_at : timestamptz
     * updated_at : timestamptz
@@ -479,7 +479,7 @@ package "Knowledge" #E8F5E9 {
     * id : uuid <<PK>>
     --
     * collection_id : uuid <<FK>>
-    external_ref : text <<UK>>
+    external_ref : text <<unique>>
     * language : language_code
     * title : text
     * body_markdown : text
@@ -553,7 +553,7 @@ package "Tickets" #FFF8E1 {
   entity ticket_categories {
     * id : uuid <<PK>>
     --
-    * key : text <<UK>>
+    * key : text <<unique>>
     * labels : jsonb
     * sensitive : boolean
     agent_hint : text
@@ -564,7 +564,7 @@ package "Tickets" #FFF8E1 {
   entity tickets {
     * id : uuid <<PK>>
     --
-    * number : bigint <<UK>>
+    * number : bigint <<unique>>
     customer_id : uuid <<FK>>
     * category_id : uuid <<FK>>
     * status : text
@@ -598,7 +598,7 @@ package "Tickets" #FFF8E1 {
     * body : text
     run_id : uuid <<FK>>
     ai_sources : jsonb
-    email_message_id : text <<UK>>
+    email_message_id : text <<unique>>
     body_search : tsvector <<derived>>
     * created_at : timestamptz
   }
@@ -625,7 +625,7 @@ package "Tickets" #FFF8E1 {
     * media_type : text
     * size_bytes : bigint
     * sha256 : bytea
-    * storage_key : text <<UK>>
+    * storage_key : text <<unique>>
     * key_encrypted : bytea
     * scan_status : text
     * created_at : timestamptz
@@ -633,8 +633,8 @@ package "Tickets" #FFF8E1 {
   entity ratings {
     * id : uuid <<PK>>
     --
-    message_id : uuid <<FK, UK>>
-    ticket_id : uuid <<FK, UK>>
+    message_id : uuid <<FK, unique>>
+    ticket_id : uuid <<FK, unique>>
     * helpful : boolean
     comment : text
     * created_at : timestamptz
@@ -843,11 +843,11 @@ legend right
   <back:#FFF8E1><color:#FFF8E1>MMMM</color></back> Tickets: support workflows, messages, events and attachments
   <back:#FFF3E0><color:#FFF3E0>MMMM</color></back> Email and webhooks: communications and external event delivery
   <back:#ECEFF1><color:#ECEFF1>MMMM</color></back> Audit, privacy and platform: traceability, privacy requests and background jobs
-  --
+
   <b>Notation</b>
+  *    Mandatory field
   PK Primary key
   FK Foreign key
-  UK Unique constraint
 endlegend
 
 @enduml
