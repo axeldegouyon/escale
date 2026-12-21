@@ -1,0 +1,109 @@
+@startuml architecture
+' Escale at a glance: clients, the server's main parts, the tool gateway and the trust boundaries.
+' The class diagram has the details; this picture shows where data and actions cross boundaries.
+
+left to right direction
+skinparam shadowing false
+skinparam defaultFontSize 13
+skinparam packageStyle rectangle
+skinparam ArrowColor #546E7A
+skinparam componentStyle rectangle
+skinparam rectangle {
+  BorderColor #546E7A
+}
+skinparam component {
+  BackgroundColor #FFFFFF
+  BorderColor #546E7A
+}
+skinparam database {
+  BackgroundColor #FFEBEE
+  BorderColor #546E7A
+}
+
+title Escale at a glance: the Core (chat agents that act through one guarded gateway) and its clients
+
+rectangle "Clients (all on the public API)" #FFF3E0 {
+  rectangle "Escale Web template (escale-web image, optional)" #FFF8E1 {
+    component "Customer app\nchat first, action cards,\ntickets" as CWA
+    component "Admin app\nadmin agent chat,\nreview screens" as AWA
+    component "Chat widget" as WID
+  }
+  component "Host app pages\n(headless, @escale/sdk)" as HAP
+  component "Host app back end\n(host tokens, API key,\nreceives webhooks)" as HBE
+  component "Outside MCP clients\n(staff token or API key)" as MCPC
+}
+
+rectangle "Escale Core (escale-core image, stateless instances, no user interface)" #FAFAFA {
+  rectangle "TB1 / TB2: untrusted input" #E3F2FD {
+    component "REST API /v1, SSE chat\nstreams, @escale/sdk" as REST
+    component "Signed webhooks" as WH
+    component "MCP endpoint /mcp\n(2026-07-28, stateless)" as MCP
+  }
+  rectangle "Agents" #E8F5E9 {
+    component "Agent chat runtime\none profile per audience,\nprocedures, simulations" as RT
+    component "Guards\ninput, output, taint" as GD
+  }
+  rectangle "Tool gateway: the security boundary" #FFEBEE {
+    component "Policy pipeline\nvisibility, binding, schema, limits,\nprocedure rules, confirmation,\nownership, output" as POL
+    component "Pending actions\naction cards, approvals,\nstep-up, idempotency" as ACT
+    component "Audit trail\nappend-only" as AUD
+  }
+  rectangle "Escale services" #E8F5E9 {
+    component "Tickets and handover\nresolution, overdue alerts,\nreports and topics" as TIX
+    component "Knowledge (RAG)\ncollections per profile" as KB
+    component "Jobs\nresume runs, no-reply emails,\nwebhooks, deadlines" as JOBS
+  }
+  rectangle "Connectors (TB4)" #FFF3E0 {
+    component "HTTP connector\nallow-listed hosts and IPs,\nprincipal assertion" as HTTP
+    component "Database connector\ndata policy: own rows, columns,\nprotected tables read-only" as SQL
+    component "Client connector\nUI tools run by the SDK" as CLT
+  }
+}
+
+database "PostgreSQL\nconversations, runs, actions,\ntickets, knowledge + pgvector,\naudit, jobs" as DB
+rectangle "LLM providers (TB3)\nOpenAI-compatible,\nAnthropic-compatible" as LLMP #FFF3E0
+rectangle "Host app (TB4)\nAPI and database:\ncatalog, orders, accounts" as HOST #FFF3E0
+rectangle "SMTP\n(no-reply, outbound only)" as MAIL #FFF3E0
+
+CWA --> REST
+AWA --> REST
+WID --> REST
+HAP --> REST
+HBE --> REST
+MCPC --> MCP
+REST --> RT
+REST --> ACT
+REST --> TIX
+MCP --> POL
+RT --> GD
+RT --> POL
+RT --> LLMP
+POL --> ACT
+POL --> AUD
+POL --> TIX
+POL --> KB
+POL --> HTTP
+POL --> SQL
+POL --> CLT
+HTTP --> HOST
+SQL --> HOST
+TIX --> JOBS
+JOBS --> WH
+WH --> HBE
+JOBS --> MAIL
+RT --> DB
+ACT --> DB
+TIX --> DB
+KB --> DB
+AUD --> DB
+
+legend right
+  <b>Color</b>
+  <back:#FFF3E0><color:#FFF3E0>MMMM</color></back> External systems, clients and data crossing trust boundaries
+  <back:#FFF8E1><color:#FFF8E1>MMMM</color></back> Optional Escale Web template: customer app, admin app and chat widget
+  <back:#E3F2FD><color:#E3F2FD>MMMM</color></back> Public API endpoints: REST, SSE, SDK and MCP entry points
+  <back:#E8F5E9><color:#E8F5E9>MMMM</color></back> Agent runtime, guards and core application services
+  <back:#FFEBEE><color:#FFEBEE>MMMM</color></back> Tool gateway: security policies, approvals, audit and guarded execution
+endlegend
+
+@enduml

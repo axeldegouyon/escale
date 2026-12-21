@@ -1,33 +1,32 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
 # Build outputs
-/bin/
-/dist/
-*.exe
-*.test
-*.out
-coverage.*
+dist/
+web/*/dist/
+*.tsbuildinfo
+.vite/
 
 # Local configuration and secrets: only the example is committed
 .env
 .env.*
 !.env.example
 
-# Local Go workspace
-go.work
-go.work.sum
-
-# Front end (web/): dependencies, builds and test reports
-node_modules/
-web/**/dist/
-*.tsbuildinfo
-.vite/
+# Test reports and coverage
+coverage/
+.nyc_output/
 playwright-report/
 test-results/
+blob-report/
 
 # Local data, such as attachments stored on disk
 /data/
 
 # Logs
 *.log
+npm-debug.log*
+pnpm-debug.log*
 
 # Editors and operating systems
 .idea/
@@ -38,5 +37,6 @@ test-results/
 Thumbs.db
 desktop.ini
 
-# Claude Code local settings
-.claude
+# AI agent settings
+.claude/
+.agent/
