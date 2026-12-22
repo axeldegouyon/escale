@@ -112,7 +112,7 @@ package "Presentation  (src/rest, src/mcp)   TB1: untrusted input" as P #E3F2FD 
   }
   class PrivacyHandler
   class EventStreamHandler <<SSE>>
-  class McpHandler <<MCP 2026-07-28, stateless>> {
+  class McpHandler <<MCP, stateless>> {
     +handle(request): Response
   }
   class ProcedureHandler {

@@ -1,78 +1,148 @@
-# Escale: data model
+# Escale – Database
 
-![Escale logical data model](../images/logical-data-model.png)
+Escale uses PostgreSQL with pgvector.
 
-## How the database is built
+## Entities
 
-**The migrations are the schema.** The database Escale runs on is the sum of the SQL files in `server/migrations/`, shipped in the container image and applied in order at startup, in one transaction, under a lock that instances take in turn. No other file creates or changes a table. Until the first release there is one file, `0001_schema.sql`, edited in place: after it changes, a development database is recreated (`docker compose down -v`), not upgraded.
+![Data model](../images/logical-data-model.png)
 
-**The LDM is the plan.** It shows the 53 tables every backlog story needs, with their columns, PostgreSQL types, mandatory attributes, keys and relationships, grouped by module. Each story adds to the migration the tables that story needs, following the LDM and the conventions below, so the deployed database never holds a table no code uses yet. A table's checks and indexes are written with the table.
+### Identity
 
-**The design changes with the code.** When a story shows that the plan is wrong or incomplete, the LDM, its render and this document change in the same commit as the migration. From the first release on, a released migration is never edited: the next migration alters the table, so installed databases upgrade.
+| Entity | Content |
+|---|---|
+| `staff_users` | An administrator or support member |
+| `staff_recovery_codes` | A single-use code for a lost second factor |
+| `customers` | A user of the host app, or an anonymous visitor |
+| `sessions` | A refresh token of a staff member or a customer |
+| `api_keys` | A key of the host's back end |
+| `one_time_tokens` | A setup or invitation link |
 
-**Checked against PostgreSQL, then rebuilt.** On 11 Dec 2026, a SQL version of the first plan was applied to PostgreSQL 18 with pgvector 0.8.7 without error, and fourteen invalid rows, one per rule, were refused. On 20 Dec 2026, the plan was rebuilt for agents that act: the tools, agents and conversations modules are new, knowledge moved from articles to collections of documents, and announcements are gone; after the review the same day, procedures, customer attributes, topics and knowledge suggestions were added and inbound email removed. The tables kept from the first plan keep their checked definitions; the new ones are checked against PostgreSQL when the stories that create them write their part of the migration. Authorship keys and run links are listed in their entities but not drawn, otherwise thirty lines would cross the whole picture.
+### Settings
 
-## Conventions
+| Entity | Content |
+|---|---|
+| `settings` | General settings |
+| `email_settings` | Outbound email |
+| `host_settings` | How host tokens are checked |
+| `theme_settings` | Look of the Web template |
+
+### LLM access
+
+| Entity | Content |
+|---|---|
+| `llm_providers` | An OpenAI-compatible or Anthropic-compatible provider |
+| `llm_task_models` | The model used for a task (agent turns, guards, summaries, embeddings) |
+| `llm_usage_daily` | Shared usage counters for the budgets |
+
+### Tools
+
+| Entity | Content |
+|---|---|
+| `tool_connectors` | A connection to the host app's API or database |
+| `data_policies` | A version of what a database connector may reach |
+| `data_resources` | A host table or view exposed by a policy |
+| `tools` | A tool the agents can use |
+| `tool_versions` | An immutable definition of a tool |
+| `tool_calls` | A tool call and its outcome, without the result |
+| `pending_actions` | An action that waits for a confirmation or an approval |
+
+### Agents and conversations
+
+| Entity | Content |
+|---|---|
+| `agent_profiles` | The agent of one audience |
+| `agent_profile_versions` | A version of a profile; a conversation keeps the one it started with |
+| `profile_tools` | A tool assigned to a profile version |
+| `profile_collections` | A knowledge collection assigned to a profile version |
+| `procedures` | A playbook for one kind of request |
+| `topics` | A subject that groups conversations for the insights |
+| `conversations` | A chat between a person and an agent |
+| `messages` | A message of a conversation |
+| `agent_runs` | One agent turn, which can pause and resume |
+| `simulation_cases` | A test conversation or a simulated customer |
+| `simulation_results` | The result of a case on a profile version |
+
+### Knowledge
+
+| Entity | Content |
+|---|---|
+| `knowledge_collections` | A group of documents |
+| `knowledge_documents` | A document in one language |
+| `knowledge_chunks` | A searchable passage of a document |
+| `embedding_indexes` | A vector index built with one embedding model |
+| `chunk_embeddings` | The vector of a chunk in an index |
+| `knowledge_gaps` | A question the knowledge base could not answer |
+| `knowledge_suggestions` | A draft document that waits for a review |
+
+### Tickets
+
+| Entity | Content |
+|---|---|
+| `ticket_categories` | A kind of request |
+| `tickets` | A customer's problem followed by support |
+| `ticket_messages` | A reply, an internal note or an AI draft |
+| `ticket_events` | A change on a ticket |
+| `attachments` | An uploaded file; its content is in the file storage |
+| `ratings` | A customer's rating of an answer or a ticket |
+| `saved_replies` | A reusable staff reply |
+
+### Email and webhooks
+
+| Entity | Content |
+|---|---|
+| `contact_requests` | A visitor's message to support |
+| `email_messages` | The log of a sent email, without its content |
+| `webhook_endpoints` | A host URL that receives events |
+| `webhook_deliveries` | An event sent to an endpoint |
+
+### Audit, privacy and platform
+
+| Entity | Content |
+|---|---|
+| `audit_log` | Who did what, staff and agents alike |
+| `privacy_requests` | An export or erasure request |
+| `jobs` | Background work |
+| `report_counters` | Daily figures without identity |
+
+## Personal Data
+
+| Data | Where | Why we keep it | Deleted when |
+|---|---|---|---|
+| Customer external ID, email, name, language and at most 20 declared attributes | `customers` | Recognize the customer, reply in their language and email them | On erasure; the audit trail keeps its entries without the identity. An anonymous visitor is deleted at the end of the session |
+| Conversations | `conversations`, `messages` | Let the agent follow the chat, and show the history if it is on | When the conversation closes and any linked ticket holds its transcript, or when `expires_at` passes if history is on. Also on erasure |
+| Agent runs and tool calls, with redacted arguments | `agent_runs`, `tool_calls` | Trace what the agents did | 30 days after the run ends, or on erasure |
+| Exact arguments of an action, which can hold an address or an order | `pending_actions` | Run the action exactly as it was confirmed or approved | The arguments are cleared once the action runs, is rejected or expires. The row is deleted with its run |
+| Tickets and files, which can hold sensitive documents such as a CV | `tickets`, `ticket_messages`, `attachments`, file storage | Let support follow and solve the customer's problem | 24 months after the ticket is solved. On erasure, the messages and files are deleted; the ticket keeps only its category, dates and statuses |
+| Rating comments | `ratings` | Measure the quality of answers and support | On erasure |
+| Visitor contact messages | `contact_requests` | Pass the message to staff | Once emailed to staff |
+| Email recipients | `email_messages` | Track the delivery of emails | With their customer or ticket |
+| Export archives | `privacy_requests`, file storage | Deliver a requested data export | When `archive_expires_at` passes |
+| Staff identity and sign-ins | `staff_users`, `sessions`, `one_time_tokens`, `audit_log` | Sign staff in and record who did what | With the staff account; the name stays in `audit_log.actor_label` |
+
+**Never stored:** Tool results and IP addresses.
+
+## Security
+
+### Access
+
+| Who | Can do | Cannot do |
+|---|---|---|
+| Escale's application role | Read and write Escale's data, and add entries to `audit_log` | Update or delete entries in `audit_log`, or use superuser rights |
+| Superuser | Create the pgvector extension, once | Not used by Escale itself |
+
+### Conventions
 
 | Rule | Reason |
-| --- | --- |
-| Primary keys are UUIDv7, generated by the application | IDs are known before the insert, so an aggregate and its children are built in memory and saved in one transaction. Version 7 is time-ordered, so inserts stay at the end of the index, and the keyset pagination of US-05 sorts on it. The IDs reveal no row counts. PostgreSQL 18's `uuidv7()` is not used, because Escale supports PostgreSQL 16 |
-| Ticket numbers come from a sequence (`ESC-1042`) | The number is for humans and is shown with the prefix from the settings. The `id` stays the key everywhere else |
-| Closed lists are `text` with a `CHECK`, not enum types | A value can be added or removed in one transaction-safe migration; removing a value from an enum type means rebuilding it |
-| Every text a client can send has a length `CHECK` | This is the last line of defence behind the API validation (US-05). The bounds match the contract: a ticket description of up to 10,000 characters fits in a 20,000-character body |
-| Languages and emails use the `language_code` and `email_address` domains | One rule, everywhere: an ISO 639-1 code, or a lowercase address with an `@` |
-| Times are `timestamptz`, set by the application, and there are no triggers | The domain uses the `Clock` port, so tests control time. Business rules stay in TypeScript, where they are tested |
-| Secrets are sealed in `bytea` columns named `*_encrypted`, never returned by the API | The startup re-encryption (US-02) finds every such column by its name, so a new secret column is covered without code. There are 15 in the plan, including the per-file data keys, the connector credentials and the arguments of pending actions |
-| Tokens and codes are hashed in `bytea` columns named `*_hash`; passwords use Argon2id in `password_hash` | A copy of the database opens no session, key or link |
-| Every foreign key states what deleting its target does, and has an index | The privacy and retention deletes must neither fail nor scan whole tables. The four single-row settings tables are the exception: their `updated_by` keys need no index |
-| Settings live in single-row tables (`id boolean PRIMARY KEY CHECK (id)`) | Each setting is a typed, constrained column rather than a key-value pair. The row is created by the migration, so reading the settings never finds them missing |
-| No partitioning and no extension other than pgvector | At 1 million requests a month, the largest tables (`messages`, `tool_calls`, `ticket_messages`, `jobs`) hold a few million rows, which plain B-tree indexes serve. Retention deletes keep them small |
-
-## The model by module
-
-| Module | Tables | Key decisions |
-| --- | --- | --- |
-| Identity | `staff_users`, `staff_recovery_codes`, `customers`, `sessions`, `api_keys`, `one_time_tokens` | A customer is a host user, known by `external_id`, or an anonymous visitor, who has no external ID, email or name. Only the external ID, email, name, language and the attributes declared in `host_settings.customer_attribute_schema` are kept (at most 20, validated on every sign-in, US-59); everything else about a customer stays in the host app. One `sessions` table holds the refresh tokens of staff and customers: each refresh replaces the token (`replaced_at`), and reusing a replaced token revokes its whole `family_id`; no token expires more than 30 days after `signed_in_at`. `auth_time` records the last proof of identity, which step-up checks (US-09, US-20). Staff roles are `admin` and `support` |
-| Settings | `settings`, `email_settings`, `host_settings`, `theme_settings` | Split by who changes them and how often. Each has `updated_by`, and every change goes to the audit trail (US-21). The deadlines of auto-close, auto-solve, reopen, action expiry, step-up and the overdue alert (`ticket_overdue_hours`, US-42) are columns, so each is typed and bounded. The system prompts live in the agent profiles, not here |
-| LLM access | `llm_providers`, `llm_task_models`, `llm_usage_daily` | A provider is OpenAI-compatible, with an API style, or Anthropic-compatible. Each task (agent turns, guards, summaries, embeddings) points to a provider and a model, with an optional fallback. `llm_usage_daily` holds the shared counters of the budgets, by task, model and principal kind: every instance adds to the same row with an upsert (US-15) |
-| Tools | `tool_connectors`, `data_policies`, `data_resources`, `tools`, `tool_versions`, `tool_calls`, `pending_actions` | A tool's definition is an immutable version; `tools.published_version_id` points to the one in use, so a pending action and an audit entry always name the exact definition that ran. `bindings`, `ownership`, `output_fields` and `redacted_fields` are the policy of US-18 and US-19, checked at publication: a customer-audience tool with neither a binding nor an ownership check is refused, and visitor tools must have the `read` risk. A connector holds its credential, its assertion key and, for the database connector, a read URL and a write URL (two roles), all sealed. A data policy is versioned per connector and stores the schema snapshot it was checked against; its resources hold the scope (`owned`, `public`, `staff`), the ownership path as a list of foreign-key hops to the customer table, the `protected` flag, the operations and columns per audience with their constraints, and the columns redacted in the audit trail. Generated tools point to their resource and operation in `database_operation`, so the SQL is always rebuilt from the published policy, never stored as text (US-23). `tool_calls` records every call with redacted arguments and their hash, never the result. `pending_actions` keeps the exact arguments sealed until the action runs or expires, and a unique `idempotency_key` that the connector sends, so a retried job cannot run an action twice |
-| Agents and conversations | `agent_profiles`, `agent_profile_versions`, `profile_tools`, `profile_collections`, `procedures`, `topics`, `conversations`, `messages`, `agent_runs`, `simulation_cases`, `simulation_results` | One profile per audience (unique `audience`), versioned like tools; a conversation keeps the profile version it started with. Tool, collection and procedure assignments belong to a version, so publishing a profile changes them atomically. A procedure stores its steps and its rules as JSON validated against Escale's rule schema (a closed set of operators), never as code (US-58). A run is persisted with its status, steps and `tainted` flag, which is what lets any instance resume it after a confirmation (US-28). Agent messages carry their run and model for traceability under the AI Act. A conversation closes as `resolved`, `resolved_unconfirmed`, `handed_over` or `abandoned` (US-31); its `summary` and `topic_id` feed the insights (US-61). Simulation cases hold either a scripted transcript or a persona for a simulated customer (US-55) |
-| Knowledge | `knowledge_collections`, `knowledge_documents`, `knowledge_chunks`, `embedding_indexes`, `chunk_embeddings`, `knowledge_gaps`, `knowledge_suggestions` | A document belongs to one collection and has one language; translations are separate documents sharing an `external_ref` prefix chosen by the importer. Full text is a generated `tsvector` with the language's own configuration. Vectors live in a separate table, keyed by embedding index: a model change builds a new index while search keeps the active one (US-26). Suggestions drafted from solved tickets and gaps wait for a person to publish them, and are flagged when their text still looks like personal data (US-60). Knowledge holds no customer data |
-| Tickets | `ticket_categories`, `tickets`, `ticket_messages`, `ticket_events`, `attachments`, `ratings`, `saved_replies` | Internal notes and AI drafts are messages with a `visibility`: the customer query filters on `visibility = 'public'`. The conversation transcript is copied into the ticket at handover, so it outlives the conversation. `agent_hint` tells the agent when a category applies (formerly `detection_hint`). `handover_reason` records why the agent handed over. `first_response_at`, `solved_at` and `overdue_alerted_at` serve the resolution-time reports and the one overdue alert (US-42); `merged_into_id` the merge (US-43). `ticket_events` stores every change, with IDs and reasons but no text. Each file has its own data key, sealed by the master key |
-| Email and webhooks | `contact_requests`, `email_messages`, `webhook_endpoints`, `webhook_deliveries` | Escale sends from a no-reply address and reads no mailbox in v1. A visitor's contact message is kept until it is emailed to staff (US-11). The email log keeps kind, status and recipient, not content; an approval request points to its pending action, and an email sent by the `send_email` tool to its tool call (US-62). A webhook delivery keeps its signed payload, which holds IDs only |
-| Audit, privacy and platform | `audit_log`, `privacy_requests`, `jobs`, `report_counters` | The audit trail is append-only for the application role (no `UPDATE` or `DELETE` grant) and links agent actions to their run. Jobs are claimed with `FOR UPDATE SKIP LOCKED` and leased; a unique key on `(kind, dedupe_key)` among queued jobs groups reply emails and makes each run resumption and each deadline unique. `report_counters` keeps daily figures without identity |
-
-## Personal data: where it lives and when it goes
-
-| Data | Where | Deleted when |
-| --- | --- | --- |
-| Customer identity (external ID, email, name, language, declared attributes) | `customers` | On erasure (US-53). An anonymous visitor is deleted at the end of the session |
-| Conversations and their messages | `conversations`, `messages` | When the conversation closes and any linked ticket holds its transcript, or when `expires_at` passes if history is on (US-34). Also when the customer is deleted (cascade) |
-| Agent runs and tool calls | `agent_runs`, `tool_calls` | 30 days after the run ends (US-54); the audit trail keeps the outcome without arguments. Redacted arguments still hold the requester's choices, so they follow the customer on erasure |
-| Arguments of pending actions | `pending_actions.arguments_encrypted` | Cleared once the action runs, is rejected or expires; the row is deleted with its run |
-| Tickets, messages, files | `tickets`, `ticket_messages`, `attachments` and file storage | 24 months after the ticket is solved (US-54). On erasure, the messages and files are deleted, and the ticket keeps its category, dates and statuses with `customer_id`, `subject` and the text cleared (`erased_at`) |
-| Knowledge gaps and suggestions | `knowledge_gaps`, `knowledge_suggestions` | Stored with personal details removed. Retention period: decided once the stories are done, see below |
-| Email log | `email_messages` | With their customer or ticket (cascade); the log never holds the body |
-| Staff identity and sign-ins | `staff_users`, `sessions`, `audit_log` | A deleted staff member leaves their name in `audit_log.actor_label`; their sign-ins and links are deleted with them, and the authorship keys of other tables are set to null |
-| Visitor contact messages | `contact_requests` | Once emailed to staff |
-| Setup and invitation links | `one_time_tokens` | Once used or expired, by the retention job |
-| Simulation cases | `simulation_cases`, `simulation_results` | Written by admins as test data; kept until deleted by an admin |
-| Background jobs | `jobs` | Payloads hold IDs only. A finished job is deleted; failed ones are kept until the retention period is decided |
-| IP addresses | Nowhere | They stay in memory for rate limiting (US-07) |
-| Host app data (orders, addresses, payments) | Not stored, except in the arguments of tool calls and pending actions above | The host app is responsible for its own data; Escale's tool results are never stored |
-
-## Decisions
-
-| Date | Decision |
-| --- | --- |
-| 11 Dec 2026 | The migrations are the only definition of the deployed schema; the LDM is the plan, and each story creates its own tables |
-| 11 Dec 2026 | The periods the backlog does not set (audit log, email log, webhook deliveries, failed jobs, unanswered questions) are decided once the stories are done; until then, nothing deletes these rows |
-| 11 Dec 2026 | Problem detection uses the ticket categories that have a `detection_hint`, so there is one list to configure and no mapping between two lists |
-| 11 Dec 2026 | Visitors chat and use the contact form behind a CAPTCHA; only signed-in customers create tickets, so email verification for visitors is gone (US-11) |
-| 11 Dec 2026 | LLM providers are OpenAI-compatible or Anthropic-compatible (US-14) |
-| 12 Dec 2026 | Until the first release, the schema is one migration, `0001_schema.sql`, edited in place by each story; development databases are recreated after it changes. Numbered migrations that upgrade installed databases start with the first release |
-| 12 Dec 2026 | US-08 adds `staff_users`, `sessions` and `one_time_tokens` and the `email_address` and `language_code` domains (US-08). Columns of later stories come with them: `totp_*` with US-09, `sessions.customer_id` with US-10, which also makes `sessions.staff_id` optional, and `one_time_tokens.subscription_id` with US-39. A member has at most one unused link: a new one, or a deactivation, deletes the others; a new setup link also deletes the unused setup links of other accounts. A sign-in has at most one live refresh token, which a partial unique index on `sessions (family_id) WHERE revoked_at IS NULL` enforces and uses to check each request. `sessions.signed_in_at` bounds a sign-in to 30 days, and `sessions.replaced_at` (formerly `last_used_at`) tells a replaced token, whose reuse reveals a theft, from one revoked by a sign-out |
-| 18 Dec 2026 | The server moves from Go to TypeScript; the schema, the migration and every rule of this document are unchanged. Table types for Kysely are generated from the migrated database by `kysely-codegen`, and CI fails when they differ from the committed ones |
-| 20 Dec 2026 | Rebuild for agents that act: new Tools and Agents and conversations modules; `chats` and `chat_messages` become `conversations` and `messages` for every audience; `articles` become `knowledge_documents` in collections, `unanswered_questions` become `knowledge_gaps`; `host_tools` and the announcement tables are removed, with `one_time_tokens.subscription_id`; tool results are never stored. Tables already built (`staff_users`, `sessions`, `one_time_tokens`) keep their definitions, with `sessions.auth_time` added for step-up and the `agent` role renamed `support` |
-| 20 Dec 2026, after review | `procedures`, `topics` and `knowledge_suggestions` added; `customers.attributes` and `host_settings.customer_attribute_schema` added; `inbound_emails` removed, since Escale reads no mailbox in v1; `eval_*` renamed `simulation_*` with a persona; the SLA due dates replaced by one overdue threshold and `overdue_alerted_at` |
-| 20 Dec 2026, database connector | `data_policies` and `data_resources` added; connectors keep separate read and write database URLs; generated database tools store a resource and an operation, not SQL. Saved read-only queries keep `sql_text` |
+|---|---|
+| Primary keys are UUIDv7, generated by the application | They are known before the insert, sort by time and reveal no row counts |
+| Ticket numbers come from a sequence (`ESC-1042`) | They are for people; `id` stays the key everywhere |
+| Secrets are sealed with AES-256-GCM in `*_encrypted` columns | A copy of the database reveals no secret, and a key rotation finds the columns by their name |
+| Refresh tokens, API keys, links, recovery codes and passwords are hashed in `*_hash` columns, with Argon2id for passwords | A copy of the database opens no session |
+| Closed lists are `text` with a `CHECK` | A value is added or removed in a simple migration |
+| Every text a client can send has a length `CHECK` | Last line of defence behind the API validation |
+| Languages and emails use the `language_code` and `email_address` domains | One rule everywhere |
+| Times are `timestamptz`, set by the application, without triggers | Business rules stay in TypeScript, where they are tested |
+| Every foreign key states what deleting its target does, and has an index (except `updated_by` in the settings tables) | Privacy and retention deletes neither fail nor scan whole tables |
+| Settings are typed columns in single-row tables | Each setting is constrained by the database |
+| Only SQL migrations change the schema, applied at startup in one transaction under a lock | One source of truth, and one instance migrates at a time |
+| A migration applied to an installed database is never edited | Installed databases upgrade safely |

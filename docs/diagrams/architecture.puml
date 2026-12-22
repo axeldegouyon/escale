@@ -37,7 +37,7 @@ rectangle "Escale Core (escale-core image, stateless instances, no user interfac
   rectangle "TB1 / TB2: untrusted input" #E3F2FD {
     component "REST API /v1, SSE chat\nstreams, @escale/sdk" as REST
     component "Signed webhooks" as WH
-    component "MCP endpoint /mcp\n(2026-07-28, stateless)" as MCP
+    component "MCP endpoint /mcp\n(stateless)" as MCP
   }
   rectangle "Agents" #E8F5E9 {
     component "Agent chat runtime\none profile per audience,\nprocedures, simulations" as RT
