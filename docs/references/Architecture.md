@@ -61,16 +61,16 @@
 
 | Module | Role | Main classes |
 |---|---|---|
-| Platform | Configuration, routing, persistence, jobs, health, secrets, rate limits | `Main`, `Config`, `Router`, `Middleware`, `HealthHandler`, `Migrations`, `UnitOfWork`, `SecretBox`, `SecretReencryption`, `JobQueue`, `JobStore`, `JobRunner`, `JobHandler`, `Clock`, `CaptchaVerifier` |
-| Identity | Staff, customers, visitors, sessions, API keys | `AuthService`, `StaffService`, `CustomerIdentityService`, `AuthHandler`, `StaffHandler`, `StaffUser`, `Principal`, `Role`, `Customer`, `AccessTokens`, `APIKey`, `PasswordHasher`, `HostTokenVerifier` |
+| Platform | Configuration, routing, persistence, jobs, health, secrets, rate limits | `Main`, `Config`, `Router`, `Middleware`, `HealthHandler`, `Migrations`, `UnitOfWork`, `SecretBox`, `SecretReencryption`, `JobQueue`, `JobStore`, `JobRunner`, `JobHandler`, `Clock` |
+| Identity | Staff, customers, visitors, sessions, API keys | `AuthService`, `StaffService`, `CustomerIdentityService`, `AuthHandler`, `StaffHandler`, `StaffUser`, `Principal`, `Role`, `Customer`, `AccessTokens`, `APIKey`, `PasswordHasher`, `HostTokenVerifier`, `CaptchaVerifier` |
 | LLM access | Provider choice, fallback, redaction, budgets | `ModelRouter`, `LLMProvider`, `OpenAICompatibleProvider`, `AnthropicCompatibleProvider`, `FallbackProvider`, `RedactingProvider`, `MeteringProvider` |
-| Tools | Registry, policy pipeline, connectors, confirmations, audit, MCP | `ToolGateway`, `ToolPolicy`, `ToolService`, `ToolHandler`, `ToolDefinition`, `ToolConnector`, `BuiltinConnector`, `ClientConnector`, `HttpConnector`, `EgressGuard`, `DatabaseConnector`, `DataPolicy`, `SqlBuilder`, `SchemaIntrospector`, `PrincipalAssertions`, `ActionService`, `ActionHandler`, `PendingAction`, `McpHandler`, `AuditService` |
-| Procedures | Playbooks and their rules | `ProcedureService`, `ProcedureHandler`, `Procedure`, `ProcedurePolicy`, `RuleEvaluator` |
+| Tools | Registry, policy pipeline, connectors, confirmations, audit, MCP | `ToolGateway`, `ToolPolicy`, `ProcedurePolicy`, `RuleEvaluator`, `ToolService`, `DataPolicyService`, `ToolHandler`, `ToolDefinition`, `ToolConnector`, `BuiltinConnector`, `BuiltinSupportTools`, `BuiltinAdminTools`, `ClientConnector`, `HttpConnector`, `EgressGuard`, `DatabaseConnector`, `DataPolicy`, `SqlBuilder`, `SchemaIntrospector`, `PrincipalAssertions`, `ActionService`, `ActionHandler`, `PendingAction`, `McpHandler`, `AuditService`, `AuditLog` |
+| Procedures | Playbooks and their choice for a request | `ProcedureService`, `ProcedureHandler`, `Procedure` |
 | Knowledge | Collections, documents, search, suggestions | `KnowledgeService`, `KnowledgeHandler`, `KnowledgeDocument`, `SearchIndex`, `PgSearchIndex` |
-| Agents and chat | Agent loop, profiles, guards, conversations, simulations | `AgentService`, `AgentRunner`, `ContextBuilder`, `GuardPipeline`, `AgentProfileService`, `AgentProfileHandler`, `AgentProfile`, `AgentRun`, `ConversationService`, `ConversationHandler`, `Conversation`, `Message`, `BuiltinSupportTools`, `BuiltinAdminTools`, `SimulationService` |
-| Tickets | Lifecycle, handover, inbox, overdue alerts | `TicketService`, `TicketHandler`, `Ticket`, `TicketStatus`, `AuthorKind`, `HandoverService`, `OverdueService` |
-| Files | Uploads, encryption, malware scan | `AttachmentService`, `Attachment`, `FileStorage`, `LocalFileStorage`, `S3FileStorage`, `EncryptingFileStorage`, `MalwareScanner` |
-| Events, email and webhooks | Reactions to domain events, live updates | `DomainEvent`, `EventPublisher`, `PgOutboxPublisher`, `NotificationService`, `EmailSender`, `DNSResolver`, `RealtimeBroker`, `EventStreamHandler`, `LiveUpdateService`, `WebhookService` |
+| Agents and chat | Agent loop, profiles, guards, conversations, simulations | `AgentService`, `AgentRunner`, `ContextBuilder`, `GuardPipeline`, `AgentProfileService`, `AgentProfileHandler`, `AgentProfile`, `AgentRun`, `ConversationService`, `ConversationHandler`, `Conversation`, `Message`, `SimulationService` |
+| Tickets | Lifecycle, handover, inbox, deadlines, overdue alerts | `TicketService`, `TicketHandler`, `Ticket`, `TicketStatus`, `AuthorKind`, `HandoverService`, `TicketDeadlineService` |
+| Files | Uploads, encryption, malware scan | `AttachmentService`, `AttachmentHandler`, `Attachment`, `FileStorage`, `LocalFileStorage`, `S3FileStorage`, `EncryptingFileStorage`, `MalwareScanner` |
+| Events, email and webhooks | Reactions to domain events, live updates | `DomainEvent`, `EventPublisher`, `PgOutboxPublisher`, `NotificationService`, `EmailSender`, `DNSResolver`, `RealtimeBroker`, `EventStreamHandler`, `LiveUpdateService`, `WebhookService`, `WebhookSender` |
 | Administration and insights | Settings, reports, topics | `AdminHandler`, `SettingsService`, `ReportService`, `InsightService` |
 | Privacy | Export, erasure, retention | `PrivacyService`, `PrivacyHandler`, `RetentionService` |
 | SDK | Typed calls, chat client, client-tool handlers | `@escale/sdk` |
@@ -80,18 +80,19 @@
 
 | Package | Use |
 |---|---|
-| Node.js | Runs the server; also provides cryptography (`node:crypto`) and the test runner (`node:test`) |
+| Node.js | Runs the server from its TypeScript files; also provides cryptography (`node:crypto`) and the test runner (`node:test`) |
 | `hono`, `@hono/node-server` | Router on web-standard `Request` and `Response`, SSE streaming |
 | `ajv` | JSON Schema validation of requests and tool arguments, compiled once per operation |
 | `pg`, `kysely` | PostgreSQL driver and typed SQL query builder, without an ORM |
 | `openai`, `@anthropic-ai/sdk` | Official LLM clients with a configurable base URL, one adapter per API family |
 | `@modelcontextprotocol/server` | MCP endpoint, mounted in Hono through its web-standard transport |
-| `undici` | HTTP client of the HTTP connector, with a connection hook for the IP checks |
-| `jose` | Access tokens and principal assertions |
+| `undici` | HTTP client of the HTTP connector and the webhooks, with a connection hook for the IP checks |
+| `jose` | Access tokens, host tokens and principal assertions |
 | `nodemailer` | Email over SMTP |
 | `aws4fetch` | S3 request signing over `fetch` |
 | `react`, `react-dom`, `vite` | Static single-page apps of the Web template |
 | `openapi-typescript`, `kysely-codegen` | API types from the contract, table types from the migrated database |
+| `typescript` | Type check of every package in CI (`tsc --noEmit`) |
 | `playwright` | End-to-end tests of the Web template, from a separate origin |
 | `pnpm` | Workspace and install-time protections |
 
@@ -109,10 +110,10 @@
 | State | `TicketStatus`, `PendingActionStatus`, `ConversationStatus`, `AgentRunStatus` | Allowed transitions, deadlines and resumption in one place each |
 | Adapter | `core/server/src/infra`, `core/server/src/mcp` | Third-party APIs and protocols behind Escale's own interfaces |
 | Decorator | `FallbackProvider`, `RedactingProvider`, `MeteringProvider`, `EncryptingFileStorage` | Fallback, redaction, metering and file encryption without changing the adapters |
-| Repository | `core/server/src/domain`, `core/server/src/infra/postgres` | Persistence stays out of the domain; tests use in-memory fakes |
+| Repository | `core/server/src/domain` (interfaces), `core/server/src/infra/postgres` | Persistence stays out of the domain; tests use in-memory fakes |
 | Unit of Work | `UnitOfWork`, `PgUnitOfWork` | Related writes and their outbox jobs are saved together or not at all |
 | Observer and Transactional Outbox | `EventPublisher`, `NotificationService`, `WebhookService`, `LiveUpdateService` | Events trigger emails, webhooks and live updates from the same transaction, so none is lost |
-| Command | `Job`, `JobHandler`, `JobRunner` | Resumed runs, emails, embeddings, webhooks, deadlines and retention as queued, retried work |
+| Command | `JobHandler`, `JobRunner` | Resumed runs, emails, embeddings, webhooks, deadlines and retention as queued, retried work |
 | Dependency Injection | `core/server/src/main.ts` | Constructor injection from one composition root, without a container library |
 
 ## Structure
@@ -123,42 +124,60 @@ escale/
   pnpm-workspace.yaml   workspace and supply-chain settings
   pnpm-lock.yaml        lockfile, installed with --frozen-lockfile everywhere
   .node-version         Node.js version for developers and CI
+  .env.example          every environment variable, without secrets
+  tsconfig.base.json    TypeScript settings shared by every package
+  compose.yaml          quick start: Core, Web template and PostgreSQL
+  .github/workflows/    CI: checks, tests, images and SDK release
   api/openapi.yaml      API contract, read at startup for the request validation
   core/                 ESCALE CORE: no user interface
-    server/             @escale/server (private): run directly from its .ts files; image escale-core
+    server/             @escale/server (private): run directly from its .ts files
+      Dockerfile        image escale-core
       src/main.ts       composition root
       src/cli.ts        operator commands (setup-link)
       src/domain/       entities, value objects, ports (interfaces)
       src/app/          services, one folder per module
-        agents/         agent runtime, profiles, conversations, resolution
-        tools/          ToolGateway, policy steps, registry, pending actions, procedures, built-in tools
-        insights/       resolution reports, topics, knowledge suggestions
+        identity/       staff, customers, visitors, sessions, API keys
+        llm/            ModelRouter: provider and model of each task
+        tools/          ToolGateway, policy steps, registry, data policies, pending actions, built-in tools, audit
+        procedures/     playbooks and their choice for a request
+        knowledge/      collections, documents, search, suggestions
+        agents/         agent runtime, guards, profiles, conversations, resolution, simulations
+        tickets/        lifecycle, handover, inbox, deadlines
+        files/          uploads and downloads
+        events/         notifications and their email templates, webhooks, live updates
+        admin/          settings, reports, topics
+        privacy/        export, erasure, retention
         jobs/           job runner: handlers by kind, retries with backoff
       src/rest/         router built from the contract, handlers, middleware, SSE
       src/mcp/          MCP endpoint over ToolGateway
       src/infra/
         postgres/       repositories, job queue and outbox, search, notify; generated table types (db.d.ts)
         llm/            OpenAI-compatible and Anthropic-compatible adapters, decorators
-        crypto/         SecretBox, PasswordHasher, AccessTokens
+        crypto/         SecretBox, PasswordHasher, AccessTokens, HostTokenVerifier
+        captcha/        CAPTCHA verification
         clock/          the system clock behind the Clock port
-        connectors/     HTTP connector and database connector
-        email/          SMTP adapter
-        files/          local disk and S3 adapters
+        connectors/     HTTP connector, database connector, principal assertions, egress guard
+        webhooks/       signed webhook sender
+        email/          SMTP adapter, DNS checks
+        files/          local disk and S3 adapters, encryption, malware scan
       src/config/       configuration from the environment, validated at boot
       src/logging/      structured JSON logs, request IDs
       migrations/       SQL migrations, applied at startup
       test/             test suites, architecture test, cross-principal suite, helpers
     sdk/                @escale/sdk: generated types, chat client, client-tool handlers
   deploy/postgres/      database initialization for Docker Compose
-  template/             ESCALE WEB TEMPLATE: imports @escale/sdk only; image escale-web
+  template/             ESCALE WEB TEMPLATE: imports @escale/sdk only
+    Dockerfile          image escale-web: static files behind a small web server
     customer/           customer app: chat first, then tickets
     admin/              admin app: admin agent chat and review screens
     widget/             chat widget (script tag and iframe)
-    shared/             chat, streaming renderer, action card, theme
+    shared/             chat, streaming renderer, action card, theme, translations
+    e2e/                end-to-end tests, from a separate origin
+  examples/             demo store, headless client, example data policies
   docs/
     README.md           index of the documentation
     guides/             app use
-    references/         backlog.md, architecture.md, database.md
+    references/         Backlog.md, Architecture.md, Database.md
     diagrams/           PlantUML sources (*.puml)
     images/             PNG renders of the diagrams
 ```

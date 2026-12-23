@@ -3,6 +3,8 @@
 ' Architecture: modular monolith, every tool call goes through ToolGateway.
 ' Reading order, left to right: composition root -> presentation -> application -> domain <- infrastructure.
 ' Arrows from application services to domain ports are omitted: each dependency is the type of a field.
+' Built-in and client connectors reach ToolGateway through its connector map, wired by Main: no arrow.
+' Application dependencies form no cycle, so Main can wire them by constructor.
 
 left to right direction
 skinparam linetype polyline
@@ -38,6 +40,7 @@ package "Clients  (outside the Core server, all equal)" as CL #FFF3E0 {
   class EscaleSDK <<Escale Core, @escale/sdk>> {
     +bearer tokens, refresh
     +chat client: SSE events, action cards
+    +sealed conversation state, unreadable
     +client-tool handlers
   }
   class HostAppBackEnd <<host app server: API key, webhooks>>
@@ -72,10 +75,10 @@ package "Presentation  (src/rest, src/mcp)   TB1: untrusted input" as P #E3F2FD 
     +getReadiness()
   }
   class AuthHandler {
-    +createStaffSession / refreshStaffSession
-    +revokeStaffSession / stepUp
+    +createStaffSession / stepUp
     +acceptStaffInvitation
     +createCustomerSession / createVisitorSession
+    +refreshSession / revokeSession
   }
   class StaffHandler {
     +listStaff / createStaff
@@ -84,7 +87,8 @@ package "Presentation  (src/rest, src/mcp)   TB1: untrusted input" as P #E3F2FD 
   class ConversationHandler {
     +createConversation(c)
     +postMessage(c)
-    +answerResolution(c)
+    +answerResolution(c) / rateAnswer(c)
+    +sendContactRequest(c)
   }
   class ActionHandler {
     +getAction(c)
@@ -93,47 +97,62 @@ package "Presentation  (src/rest, src/mcp)   TB1: untrusted input" as P #E3F2FD 
   }
   class TicketHandler {
     +create(c) / list(c) / get(c)
-    +reply(c) / transition(c) / upload(c)
+    +reply(c) / note(c) / assign(c)
+    +transition(c) / merge(c) / rate(c)
+    +savedReplies(c)
+  }
+  class AttachmentHandler {
+    +upload(c) / download(c)
   }
   class ToolHandler {
-    +connectors / tools / versions
+    +connectors / dataPolicies
+    +tools / versions
     +publish(c) / testRun(c)
   }
   class AgentProfileHandler {
     +profiles / versions / publish(c)
-    +preview(c) / evaluations(c)
+    +preview(c) / simulations(c)
   }
   class KnowledgeHandler {
     +collections / documents
-    +import(c)
+    +import(c) / suggestions
   }
   class AdminHandler {
-    +settings / audit / reports
+    +settings / providers / webhooks
+    +apiKeys / audit
+    +reports / topics
   }
-  class PrivacyHandler
+  class PrivacyHandler {
+    +export(c) / erase(c)
+  }
   class EventStreamHandler <<SSE>>
   class McpHandler <<MCP, stateless>> {
     +handle(request): Response
   }
   class ProcedureHandler {
-    +procedures / versions / drafts
+    +procedures / drafts
   }
 }
 
 package "Application  (src/app)" as A #E8F5E9 {
     class AgentService <<Facade>> {
       -runner: AgentRunner
-      -conversations: ConversationRepository
-      -jobs: JobQueue
-      +handleMessage(principal, conversationID, text)
-      +resume(runID)
+      -conversations: ConversationService
+      -actions: ActionService
+      -tickets: TicketService
+      +handleMessage(principal, state, text): AsyncIterable<RunEvent>
+      +confirm(principal, actionID, state): AsyncIterable<RunEvent>
+      +resume(actionID)
+      +workOnTicket(ticketID)
     }
     class AgentRunner {
       -router: ModelRouter
       -context: ContextBuilder
       -guards: GuardPipeline
       -gateway: ToolGateway
-      -runs: AgentRunRepository
+      -procedures: ProcedureService
+      -insights: InsightService
+      -runs: AgentRunRepository, ticket runs only
       +run(run: AgentRun): AsyncIterable<RunEvent>
     }
     class ContextBuilder {
@@ -142,6 +161,7 @@ package "Application  (src/app)" as A #E8F5E9 {
     class GuardPipeline <<Chain of Responsibility>> {
       -input: InputGuard[]
       -output: OutputGuard[]
+      -models: ModelRouter
       +checkInput(text): GuardResult
       +checkOutput(sentence, context): GuardResult
     }
@@ -151,24 +171,32 @@ package "Application  (src/app)" as A #E8F5E9 {
     }
     class AgentProfileService {
       -profiles: AgentProfileRepository
+      -simulations: SimulationRepository
       -audit: AuditService
-      +saveDraft(profile) / publish(id)
+      +saveDraft(profile)
+      +publish(id, override?): needs passing results
       +forAudience(audience): AgentProfile
     }
     class ConversationService {
-      -conversations: ConversationRepository
-      -jobs: JobQueue
-      +open(principal): Conversation
-      +askResolution(id) / answerResolution(id, yes)
-      +closeIfQuiet(id)
+      -box: SecretBox
+      -tickets: TicketService
+      +start(principal): Conversation
+      +seal(conversation): SealedState
+      +open(state, principal): Conversation
+      +askResolution(conversation)
+      +answerResolution(conversation, yes)
+      +rate(customer, messageID, helpful, comment)
     }
     class SimulationService {
+      -runner: AgentRunner
+      -results: SimulationRepository
       +runSuite(draft): SimulationReport
       +simulateCustomer(persona, draft)
     }
     class ProcedureService {
       -procedures: ProcedureRepository
-      +saveDraft(p) / publish(id)
+      -models: ModelRouter
+      +saveDraft(p)
       +match(conversation): Procedure
     }
   package "Tools   the security boundary" as TL #FFEBEE {
@@ -176,25 +204,28 @@ package "Application  (src/app)" as A #E8F5E9 {
       -registry: ToolRepository
       -policies: ToolPolicy[]
       -connectors: Map<ConnectorKind, ToolConnector>
+      -assertions: PrincipalAssertions
       -actions: ActionService
       -audit: AuditService
-      +listTools(principal, profile): ToolView[]
-      +callTool(principal, run, name, args): ToolOutcome
+      +listTools(principal, profile?): ToolView[]
+      +callTool(principal, run?, name, args): ToolOutcome
       +execute(action: PendingAction): ToolOutcome
+      +testRun(def, testPrincipal, args): ToolOutcome
     }
     interface ToolPolicy <<Chain of Responsibility>> {
-      +check(call: ToolCallContext): PolicyVerdict
+      +before(call: ToolCallContext): PolicyVerdict
+      +after(call, result): PolicyVerdict
     }
     class VisibilityPolicy
     class BindingPolicy
     class SchemaPolicy
     class LimitPolicy
-    class ConfirmationPolicy
-    class OwnershipPolicy
-    class OutputPolicy
     class ProcedurePolicy {
       -rules: RuleEvaluator
     }
+    class ConfirmationPolicy
+    class OwnershipPolicy <<after the connector>>
+    class OutputPolicy <<after the connector>>
     class RuleEvaluator <<Interpreter, closed operator set>> {
       +evaluate(rule, facts): boolean
     }
@@ -205,12 +236,19 @@ package "Application  (src/app)" as A #E8F5E9 {
       +propose(call, args): PendingAction
       +confirm(principal, id) / cancel(principal, id)
       +approve(staff, id) / reject(staff, id)
+      +expire(id)
     }
     class ToolService {
       -tools: ToolRepository
       -audit: AuditService
       +saveDraft(def) / publish(toolID, version)
-      +testRun(def, testPrincipal, args)
+    }
+    class DataPolicyService {
+      -tools: ToolRepository
+      -schemas: SchemaIntrospector
+      -audit: AuditService
+      +saveDraft(policy) / publish(id)
+      +checkSchemas(): disables outdated tools
     }
     class ClientConnector <<Strategy, implements ToolConnector>> {
       +invoke(...): client_tool event, SDK answers
@@ -223,31 +261,38 @@ package "Application  (src/app)" as A #E8F5E9 {
       +create_ticket / list_my_tickets / get_ticket
       +add_ticket_message / request_handover
       +mark_resolved / search_knowledge / contact_support
-      +send_email (no-reply, bound recipient)
+      +send_email: no-reply, bound recipient
     }
     class BuiltinAdminTools {
-      +tickets, approvals, merge_tickets, overdue, usage
-      +resolution, topics, knowledge suggestions
-      +drafts of tools, procedures, profiles (no publish)
+      +tickets, assign, merge_tickets, approvals, overdue
+      +invite staff, usage, resolution, topics
+      +drafts of tools, data policies, procedures,
+      profiles, documents, settings: no publish
     }
   }
   class TicketService {
     -tx: UnitOfWork
     -tickets: TicketRepository
+    -attachments: AttachmentService
     -events: EventPublisher
-    +create(cmd): Ticket
+    +create(cmd, conversation?): Ticket
     +reply(ticketID, author, body, files): Message
     +transition(ticketID, to: TicketStatus, actor)
+    +assign(ticketID, staff) / merge(from, into)
+    +rate(customer, ticketID, helpful, comment)
     +inbox(filter): Page
   }
   class HandoverService {
     -tickets: TicketService
-    -conversations: ConversationRepository
-    +handOver(conversationID, reason, summary): Ticket
+    -notifications: NotificationService
+    -captcha: CaptchaVerifier
+    +handOver(conversation, reason, summary): Ticket
+    +contactSupport(email, message, captchaToken)
   }
   class KnowledgeService {
     -documents: KnowledgeRepository
     -index: SearchIndex
+    -models: ModelRouter
     -jobs: JobQueue
     +saveDocument(d)
     +search(query, lang, collections): Passage[]
@@ -258,21 +303,29 @@ package "Application  (src/app)" as A #E8F5E9 {
     -sessions: SessionRepository
     -hasher: PasswordHasher
     -tokens: AccessTokens
-    +login(email, password): Tokens
+    +login(email, password, totp?): Tokens
     +refresh(refreshToken): Tokens
     +stepUp(principal, proof): Tokens
     +authenticate(accessToken): Principal
+    +authenticateKey(apiKey): Principal
+    +createKey(scopes) / revokeKey(id)
   }
   class StaffService
   class CustomerIdentityService {
     -verifier: HostTokenVerifier
+    -captcha: CaptchaVerifier
+    -customers: CustomerRepository
+    -sessions: SessionRepository
+    -tokens: AccessTokens
     +sessionFromHostToken(token): Tokens
-    +startVisitor(captchaToken): Tokens
+    +startVisitor(captchaToken): AccessToken, nothing stored
   }
   class AttachmentService {
     -storage: FileStorage
     -scanner: MalwareScanner
+    -attachments: AttachmentRepository
     +store(owner, upload): Attachment
+    +open(actor, id): stream
   }
   class AuditService {
     -log: AuditLog
@@ -284,17 +337,27 @@ package "Application  (src/app)" as A #E8F5E9 {
     +resolutionRate(filter)
   }
   class InsightService {
-    +assignTopics()
+    -models: ModelRouter
+    +countTopic(run)
+    +suggestTopics()
   }
   class LiveUpdateService {
     -broker: RealtimeBroker
     +subscribe(actor, channel): AsyncIterable<Event>
   }
-  class NotificationService <<Observer>>
-  class WebhookService <<Observer>>
+  class NotificationService <<Observer>> {
+    -email: EmailSender
+    +send(notification)
+  }
+  class WebhookService <<Observer>> {
+    -sender: WebhookSender
+  }
   class PrivacyService
   class RetentionService
-  class OverdueService
+  class TicketDeadlineService {
+    -tickets: TicketService
+    +solveQuiet(id) / close(id) / markOverdue(id)
+  }
   interface JobHandler <<Command>> {
     +handle(job: Job)
   }
@@ -310,6 +373,9 @@ package "Domain  (src/domain)" as D #FFF8E1 {
     interface ToolConnector <<Strategy>> {
       +invoke(def, args, assertion, idempotencyKey): ConnectorResult
     }
+    interface SchemaIntrospector {
+      +snapshot(connector): SchemaSnapshot, with grants
+    }
     interface PrincipalAssertions {
       +sign(principal, tool, connector): string
     }
@@ -318,12 +384,12 @@ package "Domain  (src/domain)" as D #FFF8E1 {
     interface PendingActionRepository <<Repository>>
     interface AgentRunRepository <<Repository>>
     interface AgentProfileRepository <<Repository>>
-    interface ConversationRepository <<Repository>>
     interface TicketRepository <<Repository>>
     interface KnowledgeRepository <<Repository>>
     interface OtherRepositories <<Repository>> {
-      Customer, Staff, Session, APIKey,
-      Settings, Webhook, Usage, Simulation, Topic
+      Customer, Staff, Session, APIKey, Settings,
+      LLMProvider, Usage, Simulation, Topic, Attachment,
+      Rating, Contact, EmailLog, Webhook, Privacy
     }
     interface UnitOfWork <<Unit of Work>> {
       +withinTx(fn)
@@ -361,13 +427,14 @@ package "Domain  (src/domain)" as D #FFF8E1 {
     }
     interface MalwareScanner
     interface EmailSender
+    interface WebhookSender
     interface DNSResolver
     interface Clock {
       +now(): Time
     }
     interface CaptchaVerifier
     interface SecretBox {
-      +seal(plain) / open(enc)
+      +seal(plain, context) / open(enc, context)
     }
     interface AccessTokens {
       +issue(claims) / verify(token, audience)
@@ -379,9 +446,10 @@ package "Domain  (src/domain)" as D #FFF8E1 {
   package "Model" as DM #FFFDE7 {
     class Principal <<who asks, fixed per run>> {
       -kind: visitor | customer | staff | api_key
+      -id: ID
       -customerExternalID?: string
       -attributes?: CustomerAttributes
-      -staffID?: StaffID
+      -email?: Email
       -role?: Role
       -authTime?: Time
       +claim(path): string
@@ -389,6 +457,7 @@ package "Domain  (src/domain)" as D #FFF8E1 {
     class ToolDefinition <<immutable version>> {
       -name: string
       -audiences: Audience[]
+      -roles: Role[]
       -risk: read | write | destructive
       -confirmation: Confirmation
       -inputSchema / outputSchema: JSONSchema
@@ -401,19 +470,24 @@ package "Domain  (src/domain)" as D #FFF8E1 {
     }
     class PendingAction <<State>> {
       -toolVersionID: ID
-      -arguments: Encrypted
+      -requester: Principal
+      -runID?: ID
+      -ticketID?: ID
+      -arguments?: Encrypted, cleared at the end
       -argumentsHash: Hash
+      -rowHash?: Hash
       -status: PendingActionStatus
       -idempotencyKey: UUID
       -expiresAt: Time
       +confirm(principal, now)
-      +approve(staff, now)
+      +approve(staff, now) / reject(actor, now)
       +expire(now)
     }
     enum PendingActionStatus {
       PROPOSED
-      AWAITING_APPROVAL
       CONFIRMED
+      AWAITING_APPROVAL
+      APPROVED
       EXECUTED
       REJECTED
       EXPIRED
@@ -442,26 +516,46 @@ package "Domain  (src/domain)" as D #FFF8E1 {
     }
     class AgentRun <<State>> {
       -principal: Principal
-      -status: running | awaiting_confirmation | done | failed
+      -ticketID?: ID, stored only with one
+      -status: AgentRunStatus
       -steps: number
       -tainted: boolean
       +markTainted()
     }
-    class Conversation <<State>> {
-      -audience: Audience
-      -status: active | asking_resolution | closed
+    enum AgentRunStatus {
+      RUNNING
+      AWAITING_CONFIRMATION
+      DONE
+      FAILED
+    }
+    class Conversation <<State, sealed and held by the client>> {
+      -principal: Principal
+      -profileVersionID: ID
+      -messages: Message[]
+      -toolResults: ToolOutcome[]
+      -ticketID?: ID
+      -tainted: boolean
+      -status: ConversationStatus
       -resolution?: Resolution
+      -expiresAt: Time
       +askResolution(now)
       +close(resolution, now)
     }
+    enum ConversationStatus {
+      ACTIVE
+      ASKING_RESOLUTION
+      CLOSED
+    }
     class Message {
-      -role: user | agent | staff | system
+      -author: AuthorKind
+      -visibility: Visibility
       -body: string
       -runID?: ID
     }
     class Ticket <<Aggregate root>> {
       -number: string
-      -customerID: CustomerID
+      -customerID?: ID, cleared on erasure
+      -messages: Message[]
       -status: TicketStatus
       -handoverReason?: string
       +reply(author, body, files)
@@ -482,7 +576,7 @@ package "Domain  (src/domain)" as D #FFF8E1 {
     class KnowledgeDocument {
       -collectionID: ID
       -language: Language
-      -published: boolean
+      -status: DocumentStatus
     }
     class StaffUser {
       -email: Email
@@ -494,9 +588,9 @@ package "Domain  (src/domain)" as D #FFF8E1 {
       SUPPORT
     }
     class Customer {
-      -externalID?: string
+      -externalID: string
       -email?: Email
-      +isVisitor(): boolean
+      -attributes: CustomerAttributes
     }
     class APIKey {
       -prefix: string
@@ -511,7 +605,7 @@ package "Domain  (src/domain)" as D #FFF8E1 {
 }
 
 package "Infrastructure  (src/infra)" as I #ECEFF1 {
-  package "Connectors   TB4: host app" as K #FFF3E0 {
+  package "Connectors and webhooks   TB4: host app" as K #FFF3E0 {
     class HttpConnector <<Adapter, undici>> {
       -egress: EgressGuard
       +invoke(...): mapped request, 10 s, 1 MB
@@ -529,16 +623,15 @@ package "Infrastructure  (src/infra)" as I #ECEFF1 {
       +select(resource, principal, filters)
       +update(resource, principal, keys, changes)
     }
-    class SchemaIntrospector {
-      +snapshot(): SchemaSnapshot
-    }
+    class PgSchemaIntrospector <<Adapter, system catalogs>>
+    class HttpWebhookSender <<Adapter, undici>>
     class JwtPrincipalAssertions <<HS256, 60 s, key per connector>>
   }
   package "PostgreSQL   sensitive data" as PG #FFEBEE {
     class PgRepositories <<one per repository port>>
     class PgUnitOfWork
     class PgOutboxPublisher <<Transactional Outbox>> {
-      writes jobs in the caller's transaction
+      writes jobs and NOTIFY in the caller's transaction
     }
     class PgJobQueue <<SKIP LOCKED>>
     class PgSearchIndex <<full text + pgvector>>
@@ -590,6 +683,7 @@ McpClient --> Router
 
 ' Composition root -> presentation
 Main --> Router
+Main --> JobRunner
 Router --> Middleware
 
 ' Presentation
@@ -599,6 +693,7 @@ Middleware --> StaffHandler
 Middleware --> ConversationHandler
 Middleware --> ActionHandler
 Middleware --> TicketHandler
+Middleware --> AttachmentHandler
 Middleware --> ToolHandler
 Middleware --> AgentProfileHandler
 Middleware --> KnowledgeHandler
@@ -607,6 +702,7 @@ Middleware --> PrivacyHandler
 Middleware --> EventStreamHandler
 Middleware --> McpHandler
 Middleware --> ProcedureHandler
+Middleware --> AuthService
 
 ' Presentation -> application
 AuthHandler --> AuthService
@@ -614,21 +710,32 @@ AuthHandler --> CustomerIdentityService
 StaffHandler --> StaffService
 ConversationHandler --> AgentService
 ConversationHandler --> ConversationService
+ConversationHandler --> HandoverService
 ActionHandler --> ActionService
+ActionHandler --> AgentService
 TicketHandler --> TicketService
+AttachmentHandler --> AttachmentService
 ToolHandler --> ToolService
+ToolHandler --> DataPolicyService
+ToolHandler --> ToolGateway
 AgentProfileHandler --> AgentProfileService
 AgentProfileHandler --> SimulationService
 ProcedureHandler --> ProcedureService
 KnowledgeHandler --> KnowledgeService
 AdminHandler --> SettingsService
 AdminHandler --> ReportService
+AdminHandler --> InsightService
+AdminHandler --> AuditService
+AdminHandler --> AuthService
 PrivacyHandler --> PrivacyService
 EventStreamHandler --> LiveUpdateService
 McpHandler --> ToolGateway
 
 ' Application, internal
 AgentService --> AgentRunner
+AgentService --> ConversationService
+AgentService --> ActionService
+AgentService --> TicketService
 AgentRunner --> ContextBuilder
 AgentRunner --> GuardPipeline
 AgentRunner --> ModelRouter
@@ -636,48 +743,73 @@ AgentRunner --> ToolGateway
 ToolGateway o-- ToolPolicy
 ToolGateway --> ActionService
 ToolGateway --> AuditService
-ToolGateway --> BuiltinConnector
-ToolGateway --> ClientConnector
 BuiltinConnector --> BuiltinSupportTools
 BuiltinConnector --> BuiltinAdminTools
 BuiltinSupportTools --> TicketService
 BuiltinSupportTools --> HandoverService
 BuiltinSupportTools --> KnowledgeService
 BuiltinSupportTools --> ConversationService
+BuiltinSupportTools --> NotificationService
 BuiltinAdminTools --> ToolService
 BuiltinAdminTools --> AgentProfileService
 BuiltinAdminTools --> SettingsService
+BuiltinAdminTools --> DataPolicyService
+BuiltinAdminTools --> ProcedureService
+BuiltinAdminTools --> KnowledgeService
+BuiltinAdminTools --> TicketService
+BuiltinAdminTools --> ActionService
+BuiltinAdminTools --> StaffService
+BuiltinAdminTools --> ReportService
+BuiltinAdminTools --> InsightService
 HandoverService --> TicketService
-ToolService --> ToolGateway
+HandoverService --> NotificationService
+ConversationService --> TicketService
 SimulationService --> AgentRunner
 AgentRunner --> ProcedureService
+AgentRunner --> InsightService
+GuardPipeline --> ModelRouter
+ProcedureService --> ModelRouter
+KnowledgeService --> ModelRouter
+InsightService --> ModelRouter
+AgentProfileService --> AuditService
+ToolService --> AuditService
+DataPolicyService --> AuditService
+TicketDeadlineService --> TicketService
 TicketService --> AttachmentService
 JobRunner o-- JobHandler
 JobHandler <|.. AgentService
-JobHandler <|.. ConversationService
+JobHandler <|.. ActionService
+JobHandler <|.. DataPolicyService
+JobHandler <|.. KnowledgeService
 JobHandler <|.. NotificationService
 JobHandler <|.. WebhookService
 JobHandler <|.. InsightService
 JobHandler <|.. RetentionService
-JobHandler <|.. OverdueService
+JobHandler <|.. PrivacyService
+JobHandler <|.. TicketDeadlineService
 
 ' Policy steps, in order
 ToolPolicy <|.. VisibilityPolicy
 ToolPolicy <|.. BindingPolicy
 ToolPolicy <|.. SchemaPolicy
 ToolPolicy <|.. LimitPolicy
+ToolPolicy <|.. ProcedurePolicy
 ToolPolicy <|.. ConfirmationPolicy
 ToolPolicy <|.. OwnershipPolicy
-ToolPolicy <|.. ProcedurePolicy
 ToolPolicy <|.. OutputPolicy
 ProcedurePolicy --> RuleEvaluator
 
 ' Domain model (services use the model through their fields and methods)
 PendingAction --> PendingActionStatus
+PendingAction --> Principal
 AgentRun --> Principal
+AgentRun --> AgentRunStatus
+Conversation --> Principal
+Conversation --> ConversationStatus
 Conversation *-- Message
+Ticket *-- Message
 Ticket *-- TicketStatus
-Ticket ..> AuthorKind
+Message --> AuthorKind
 AgentProfile *-- Procedure
 StaffUser --> Role
 Principal --> Role
@@ -690,7 +822,9 @@ ActionService -[hidden]-> UnitOfWork
 AgentRunner -[hidden]-> AgentRunRepository
 AgentRunner -[hidden]-> LLMProvider
 AgentProfileService -[hidden]-> AgentProfileRepository
-ConversationService -[hidden]-> ConversationRepository
+ConversationService -[hidden]-> SecretBox
+DataPolicyService -[hidden]-> SchemaIntrospector
+WebhookService -[hidden]-> WebhookSender
 TicketService -[hidden]-> TicketRepository
 TicketService -[hidden]-> EventPublisher
 KnowledgeService -[hidden]-> SearchIndex
@@ -717,7 +851,9 @@ ToolGateway -[hidden]-> PrincipalAssertions
 ToolConnector <|........ HttpConnector
 ToolConnector <|........ DatabaseConnector
 DatabaseConnector --> SqlBuilder
-DatabaseConnector --> SchemaIntrospector
+SchemaIntrospector <|........ PgSchemaIntrospector
+WebhookSender <|........ HttpWebhookSender
+HttpWebhookSender --> EgressGuard
 SqlBuilder ..> DataPolicy
 HttpConnector --> EgressGuard
 PrincipalAssertions <|........ JwtPrincipalAssertions
@@ -725,7 +861,6 @@ ToolRepository <|........ PgRepositories
 PendingActionRepository <|........ PgRepositories
 AgentRunRepository <|........ PgRepositories
 AgentProfileRepository <|........ PgRepositories
-ConversationRepository <|........ PgRepositories
 TicketRepository <|........ PgRepositories
 KnowledgeRepository <|........ PgRepositories
 ProcedureRepository <|........ PgRepositories

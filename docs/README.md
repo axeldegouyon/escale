@@ -9,9 +9,9 @@
 
 | Reference | Content |
 | --- | --- |
-| [Backlog](references/backlog.md) | What Escale does, users and roles, security floors, data and regulation, and 63 user stories covering the Core and Web template, with acceptance criteria, technical and security notes, priority and dependencies |
-| [Architecture](references/architecture.md) | Languages and users, actors and how they communicate, trust boundaries and security (tool policy pipeline, connectors, npm supply chain), modules, packages and external applications, patterns, file structure |
-| [Database](references/database.md) | Data model: how migrations build the database, conventions and their rationale, tables by module, personal data and deletion |
+| [Backlog](references/Backlog.md) | What Escale does, and 63 user stories covering the Core and Web template, with acceptance criteria, technical and security notes, priority and dependencies |
+| [Architecture](references/Architecture.md) | Languages and users, actors and how they communicate, trust boundaries and their controls, modules and their classes, packages, patterns, file structure |
+| [Database](references/Database.md) | Data model: tables by module, personal data and its deletion, access rights, conventions and their reasons |
 
 ## Diagrams
 

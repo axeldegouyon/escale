@@ -578,13 +578,13 @@ As the system, I want one agent loop that streams answers, calls tools through t
 
 - Given a message, when the run starts, then the model is called with the profile's tools, each tool call goes through `ToolGateway`, results are fed back, and the loop ends with an answer or at the step limit.
 - Given a run paused for a confirmation, when the confirmation arrives on any instance with the conversation state, then the run resumes from that state, not from the memory of an instance.
-- Given a conversation without a ticket, when it runs, then no message, tool call or tool result is written to the database, the job queue or the logs.
+- Given a conversation without a ticket, when it runs, then no message or tool result is written to the database, the job queue or the logs; only the audit entry of each tool call (US-14) and the pending actions (US-26) are stored.
 - Given a ticket is created from a conversation, when it is saved, then the transcript and the agent trace are stored on the ticket, and later runs on it continue from there.
 - Given an answer, when it streams, then the requester sees progress while tools run ("Looking up your order…") and the text sentence by sentence.
 
 | | |
 |---|---|
-| Technical | The conversation state (messages, tool calls and results, profile version, untrusted-content flag) is sealed by the server with authenticated encryption, bound to the principal and valid for 24 h after the last message; the client holds it and sends it back with each message, so any instance can continue; only runs on tickets are persisted in PostgreSQL; independent read calls may run in parallel, write calls one at a time; cancellation when the requester leaves. |
+| Technical | The conversation state (messages, tool calls and results, profile version, untrusted-content flag) is sealed by the server with authenticated encryption, bound to the principal and valid for 24 h after the last message; the client holds it and sends it back with each message, so any instance can continue; only runs on tickets are persisted in PostgreSQL, with their messages; independent read calls may run in parallel, write calls one at a time; cancellation when the requester leaves. |
 | Security | Each run carries one principal from start to end; a run never changes principal, even when staff take over; the client can neither read nor alter the sealed state, and an altered, expired or foreign state is refused. |
 | Priority | Must |
 | Depends on | US-16, US-17, US-20, US-26, US-30 |
