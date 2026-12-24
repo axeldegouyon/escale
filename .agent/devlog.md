@@ -1,5 +1,56 @@
 # Devlog
 
+## 2026-12-24 (review)
+
+**Done**
+
+- Review of the whole Core and web template: bugs, coherence, speed and SOLID principles.
+- Every value that may differ between two stores is an environment variable, listed in `.env.example`
+  and passed by `compose.yaml`. A test compares the code, `.env.example` and `compose.yaml`.
+- Settings of the store can be fixed by a variable. The admin app then shows the field as fixed.
+- Emails through SMTP or any HTTP service (`ESCALE_EMAIL_DRIVER`).
+- Analytics in the web template: Umami, any HTTP service, or none.
+- Migration `0011_review.sql`. Guides, architecture, backlog and diagrams updated. `.agent/to-do.md`.
+
+**Findings**
+
+| Severity | Finding | State |
+|---|---|---|
+| High | A server stopped by a job made it start again without end, and a job longer than five minutes ran twice | Fixed: the lease is renewed while the job runs, and each stop counts as a try. Tested |
+| High | An answer of the model cut by the network was taken as complete (Responses API) | Fixed: it fails, then retries or falls back. Tested |
+| Medium | A one-time code could be used again while it was valid | Fixed: each step is accepted once. Tested |
+| Medium | An email could be sent twice, or shown as failed although it was sent | Fixed: same ID for every try, and what follows the sending cannot fail it. The ID is tested |
+| Medium | Merged tickets were never deleted by the retention | Fixed. Tested |
+| Medium | A ticket could be merged into a closed one, where nobody can answer | Fixed: refused. Tested |
+| Medium | A system message stopped a silent ticket from being solved by itself | Fixed. Tested |
+| Medium | The count of repeated calls was never reset, so long conversations went to a person for nothing | Fixed. Tested |
+| Low | Reopening a ticket failed when its category was off; changed ratings counted twice; the agent missed the oldest open tickets; some writes were not atomic | Fixed. The first two are tested |
+| Low | `compose.yaml` did not pass the sign-in page, the CAPTCHA origins and most of the variables | Fixed. Tested |
+| Low | The answers to a wrong password differ once an account is locked, and somebody can keep an account locked for up to an hour | Accepted: it slows a guess of the password |
+| Low | Rate limits count per instance | Accepted, documented in the operating guide |
+
+**Decisions**
+
+- A constant stays in the code only when another value would break something: formats, algorithms,
+  protection floors, pace of the internal work.
+- `LLMProvider` is made of three interfaces, so that each service only knows what it calls.
+- Each port with several adapters has one factory, the only place that knows them.
+- A variable wins over the admin app. The API refuses to change its field, and names the variable.
+- `compose.yaml` names each variable rather than using `env_file`, which would give the Core the
+  password of the PostgreSQL administrator.
+- The analytics run in the browser and hold no ID, name or text. No script of a third party runs.
+- Batches replace the loops of queries: vectors, runs, messages, resources of the data policies.
+
+**Verified**
+
+- Lint, and 211 tests: 191 of the server, 15 of the SDK, 5 of the examples.
+- 51 end-to-end tests of the web template on the new images.
+- Load test: 2,700 requests at 60 a second on three instances, no failure, 95% within 22 ms.
+- A real Umami received the views and the events of the customer app.
+- `npm audit`, Semgrep, Trivy, actionlint, hadolint, documentation site.
+
+**Open / next**: see [to-do.md](to-do.md).
+
 ## 2026-12-24
 
 **Done**

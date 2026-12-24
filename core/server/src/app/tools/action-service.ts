@@ -21,14 +21,17 @@ import type { SettingsReader } from '../admin/settings-reader.ts';
 import type { JobHandler } from '../jobs/job-runner.ts';
 import { auditActor, SYSTEM, type AuditService } from './audit-service.ts';
 
-/** Days a confirmed action may wait for the approval of a person. */
-const APPROVAL_DAYS = 7;
 /** Longest time an action can run; past it, its outcome is unknown. */
 const EXECUTION_MS = 5 * 60_000;
 
 /** Hash of the arguments: it proves that what runs is what was shown. */
 export function hashArguments(args: Record<string, unknown>, box: SecretBox): Buffer {
   return box.hash(canonicalJson(args), 'arguments');
+}
+
+export interface ActionOptions {
+  /** Days a confirmed action may wait for the approval of a person. */
+  approvalDays: number;
 }
 
 interface Dependencies {
@@ -45,9 +48,11 @@ interface Dependencies {
 /** Keeps the actions that wait for a person, and the only ways out of each state. */
 export class ActionService implements JobHandler {
   readonly #deps: Dependencies;
+  readonly #options: ActionOptions;
 
-  constructor(dependencies: Dependencies) {
+  constructor(dependencies: Dependencies, options: ActionOptions) {
     this.#deps = dependencies;
+    this.#options = options;
   }
 
   /** Stores an action with its exact arguments, sealed, until the requester decides. */
@@ -92,7 +97,8 @@ export class ActionService implements JobHandler {
       rejectedReason: null,
       executedAt: null,
       expiresAt: new Date(
-        now.getTime() + (waitsForDays ? APPROVAL_DAYS * 86_400_000 : actionTtlMinutes * 60_000),
+        now.getTime() +
+          (waitsForDays ? this.#options.approvalDays * 86_400_000 : actionTtlMinutes * 60_000),
       ),
       createdAt: now,
     };
@@ -158,7 +164,7 @@ export class ActionService implements JobHandler {
       const status = confirmedStatus(action, principal, now);
       const waits = status === 'awaiting_approval';
       const expiresAt = new Date(
-        now.getTime() + (waits ? APPROVAL_DAYS * 86_400_000 : EXECUTION_MS),
+        now.getTime() + (waits ? this.#options.approvalDays * 86_400_000 : EXECUTION_MS),
       );
       await audit.record(
         auditActor(principal),

@@ -22,11 +22,15 @@ export function totpCode(secret: Buffer, step: number): string {
   return value.toString().padStart(6, '0');
 }
 
-/** Checks a code against the current step and its neighbours, for clocks slightly off. */
-export function verifyTotp(secret: Buffer, code: string, now: Date): boolean {
-  if (!/^\d{6}$/.test(code)) return false;
+/**
+ * Checks a code against the current step and its neighbours, for clocks slightly off.
+ * @returns the step of the code, so that it is accepted once only, or `null` for a wrong code.
+ */
+export function matchTotp(secret: Buffer, code: string, now: Date): number | null {
+  if (!/^\d{6}$/.test(code)) return null;
   const current = Math.floor(now.getTime() / 1000 / PERIOD_SECONDS);
-  return [current - 1, current, current + 1].some((step) =>
-    timingSafeEqual(Buffer.from(totpCode(secret, step)), Buffer.from(code)),
+  const step = [current - 1, current, current + 1].find((candidate) =>
+    timingSafeEqual(Buffer.from(totpCode(secret, candidate)), Buffer.from(code)),
   );
+  return step ?? null;
 }

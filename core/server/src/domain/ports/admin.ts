@@ -19,6 +19,12 @@ export interface SettingsRepository {
   updateTheme(changes: Partial<ThemeSettings>, staffId: ID | null, now: Date): Promise<void>;
 }
 
+/** Settings that the operator set in the environment: nobody changes them in the admin app. */
+export interface ManagedSettings {
+  /** @returns the variable that sets each field of an area, under its name in the API. */
+  managedFields(area: 'general' | 'email' | 'host'): Readonly<Record<string, string>>;
+}
+
 export type AuditActorKind = 'visitor' | 'customer' | 'staff' | 'api_key' | 'agent' | 'system';
 
 export interface AuditEntry {

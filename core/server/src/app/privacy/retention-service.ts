@@ -7,14 +7,19 @@ import type { SettingsReader } from '../admin/settings-reader.ts';
 import type { AttachmentService } from '../files/attachment-service.ts';
 import type { JobHandler } from '../jobs/job-runner.ts';
 
-const NIGHT_HOUR = 3;
-const DETAILS_DAYS = 30;
 const BATCH = 200;
 
 /** Work done once a night, with its name for the logs. */
 export interface NightlyTask {
   name: string;
   run(): Promise<unknown>;
+}
+
+export interface RetentionOptions {
+  /** Hour of the nightly work, in UTC. */
+  nightHour: number;
+  /** Days the details of the runs, the finished actions, the jobs and the emails are kept. */
+  detailsDays: number;
 }
 
 interface Dependencies {
@@ -33,17 +38,20 @@ interface Dependencies {
 /** Deletes data on schedule and runs the other tasks of the night. */
 export class RetentionService implements JobHandler {
   readonly #deps: Dependencies;
+  readonly #options: RetentionOptions;
 
-  constructor(dependencies: Dependencies) {
+  constructor(dependencies: Dependencies, options: RetentionOptions) {
     this.#deps = dependencies;
+    this.#options = options;
   }
 
   /** Plans the next night. Calling it twice, or on two instances, plans it once. */
   async schedule(): Promise<void> {
     const { jobs, clock } = this.#deps;
+    const { nightHour } = this.#options;
     const next = clock.now();
-    if (next.getUTCHours() >= NIGHT_HOUR) next.setUTCDate(next.getUTCDate() + 1);
-    next.setUTCHours(NIGHT_HOUR, 0, 0, 0);
+    if (next.getUTCHours() >= nightHour) next.setUTCDate(next.getUTCDate() + 1);
+    next.setUTCHours(nightHour, 0, 0, 0);
     await jobs.enqueue({
       kind: 'nightly',
       payload: {},
@@ -71,7 +79,7 @@ export class RetentionService implements JobHandler {
     if (failures.length > 0) throw new Error(`Nightly tasks failed: ${failures.join(', ')}`);
   }
 
-  /** Deletes the tickets past their retention, then the details that are only useful for a month. */
+  /** Deletes the tickets past their retention, then the details that are only useful for a while. */
   async deleteOldData(): Promise<void> {
     const { retention, tickets, attachmentRows, attachments, settings, clock, logger } = this.#deps;
     const now = clock.now();
@@ -80,7 +88,7 @@ export class RetentionService implements JobHandler {
     limit.setUTCMonth(limit.getUTCMonth() - ticketRetentionMonths);
     let deleted = 0;
     for (;;) {
-      const ids = await retention.ticketsSolvedBefore(limit, BATCH);
+      const ids = await retention.ticketsOverBefore(limit, BATCH);
       for (const id of ids) {
         for (const file of await attachmentRows.ofTicket(id)) await attachments.delete(file);
         await tickets.delete(id);
@@ -88,7 +96,7 @@ export class RetentionService implements JobHandler {
       deleted += ids.length;
       if (ids.length < BATCH) break;
     }
-    const before = new Date(now.getTime() - DETAILS_DAYS * 86_400_000);
+    const before = new Date(now.getTime() - this.#options.detailsDays * 86_400_000);
     logger.info('old data deleted', {
       tickets: deleted,
       ...(await retention.deleteOld({ before, now })),

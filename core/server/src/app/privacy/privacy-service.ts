@@ -12,7 +12,10 @@ import type { AttachmentService } from '../files/attachment-service.ts';
 import type { JobHandler } from '../jobs/job-runner.ts';
 import { auditActor, SYSTEM, type AuditService } from '../tools/audit-service.ts';
 
-const ARCHIVE_DAYS = 7;
+export interface PrivacyOptions {
+  /** Days the archive of an access request can be downloaded. */
+  exportDays: number;
+}
 
 interface Dependencies {
   privacy: PrivacyRepository;
@@ -30,9 +33,11 @@ interface Dependencies {
 /** Answers the access and erasure requests of the host app, for one customer at a time. */
 export class PrivacyService implements JobHandler {
   readonly #deps: Dependencies;
+  readonly #options: PrivacyOptions;
 
-  constructor(dependencies: Dependencies) {
+  constructor(dependencies: Dependencies, options: PrivacyOptions) {
     this.#deps = dependencies;
+    this.#options = options;
   }
 
   /** Records a request and runs it in the background. */
@@ -132,7 +137,7 @@ export class PrivacyService implements JobHandler {
     await privacy.update(request.id, {
       archiveStorageKey: key,
       archiveKeyEncrypted: sealed,
-      archiveExpiresAt: new Date(clock.now().getTime() + ARCHIVE_DAYS * 86_400_000),
+      archiveExpiresAt: new Date(clock.now().getTime() + this.#options.exportDays * 86_400_000),
     });
   }
 

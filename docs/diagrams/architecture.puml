@@ -64,11 +64,14 @@ database "PostgreSQL\ntickets with their transcripts and runs,\npending actions,
 rectangle "File storage\nlocal disk or S3-compatible" as FILES #FFEBEE
 rectangle "LLM providers (TB3)\nOpenAI-compatible,\nAnthropic-compatible" as LLMP #FFF3E0
 rectangle "Host app (TB4)\nAPI and database:\ncatalog, orders, accounts" as HOST #FFF3E0
-rectangle "SMTP\n(no-reply, outbound only)" as MAIL #FFF3E0
+rectangle "Email service\nSMTP or HTTP\n(no-reply, outbound only)" as MAIL #FFF3E0
+rectangle "Analytics (optional)\nUmami or HTTP" as STATS #FFF3E0
 
 CWA --> REST
 AWA --> REST
 WID --> REST
+CWA ..> STATS
+WID ..> STATS
 HAP --> REST
 HBE --> REST
 MCPC --> MCP

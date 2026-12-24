@@ -239,22 +239,36 @@ export function suggestionView(suggestion: KnowledgeSuggestion): Schemas['Sugges
   };
 }
 
-export function generalView(settings: Settings): Schemas['GeneralSettings'] {
+/** Variables that set some fields of an area, which the admin app then shows as fixed. */
+type ManagedFields = Readonly<Record<string, string>>;
+
+export function generalView(
+  settings: Settings,
+  managedFields: ManagedFields,
+): Schemas['GeneralSettings'] {
   const { captchaSecretEncrypted, ...visible } = settings;
-  return { ...visible, hasCaptchaSecret: captchaSecretEncrypted !== null };
+  return { ...visible, hasCaptchaSecret: captchaSecretEncrypted !== null, managedFields };
 }
 
-export function emailSettingsView(settings: EmailSettings): Schemas['EmailSettings'] {
+export function emailSettingsView(
+  settings: EmailSettings,
+  driver: 'smtp' | 'http',
+  managedFields: ManagedFields,
+): Schemas['EmailSettings'] {
   const { smtpPasswordEncrypted, ...visible } = settings;
-  return { ...visible, hasSmtpPassword: smtpPasswordEncrypted !== null };
+  return { ...visible, driver, hasSmtpPassword: smtpPasswordEncrypted !== null, managedFields };
 }
 
-export function hostView(settings: HostSettings): Schemas['HostSettings'] {
+export function hostView(
+  settings: HostSettings,
+  managedFields: ManagedFields,
+): Schemas['HostSettings'] {
   const { tokenSecretEncrypted, customerAttributeSchema, ...visible } = settings;
   return {
     ...visible,
     customerAttributes: customerAttributeSchema,
     hasTokenSecret: tokenSecretEncrypted !== null,
+    managedFields,
   };
 }
 

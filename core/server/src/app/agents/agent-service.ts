@@ -24,8 +24,6 @@ import { looksLikeInjection } from './guard-pipeline.ts';
 import { fixedText } from './texts.ts';
 
 /** Clarifying questions in a row after which the agent is considered stuck. */
-const MAX_QUESTIONS = 3;
-const MAX_NEGATIVE = 2;
 const MAX_FILES_BYTES = 20 * 1024 * 1024;
 
 export interface TurnInput {
@@ -45,6 +43,13 @@ export interface TurnInput {
   signal?: AbortSignal | undefined;
 }
 
+export interface AgentOptions {
+  /** Questions in a row, without any step forward, before a person takes over. */
+  maxQuestions: number;
+  /** Times a customer may say that the answers do not help before a person takes over. */
+  maxComplaints: number;
+}
+
 interface Dependencies {
   runner: AgentRunner;
   context: ContextBuilder;
@@ -57,7 +62,7 @@ interface Dependencies {
   attachments: AttachmentService;
   models: ModelRouter;
   settings: SettingsReader;
-  settingsRows: SettingsRepository;
+  settingsRows: Pick<SettingsRepository, 'host'>;
   counters: CounterRepository;
   clock: Clock;
   logger: Logger;
@@ -66,9 +71,11 @@ interface Dependencies {
 /** The one entry for an agent turn: budget, intent, procedure, run, then what its end calls for. */
 export class AgentService {
   readonly #deps: Dependencies;
+  readonly #options: AgentOptions;
 
-  constructor(dependencies: Dependencies) {
+  constructor(dependencies: Dependencies, options: AgentOptions) {
     this.#deps = dependencies;
+    this.#options = options;
   }
 
   /**
@@ -80,7 +87,11 @@ export class AgentService {
     const { profiles, models } = this.#deps;
     const profile = input.profile ?? (await profiles.find(conversation.profileVersionId));
     if (!profile) throw conflict('The agent of this conversation no longer exists');
-    if (newMessage !== null) await this.#countStart(input, profile);
+    if (newMessage !== null) {
+      // The same question asked again later is a new request, not an agent that goes in circles
+      conversation.progress.repeatedCalls = {};
+      await this.#countStart(input, profile);
+    }
 
     let provider: LLMProvider;
     try {
@@ -104,6 +115,7 @@ export class AgentService {
     }
     const procedure = activeProcedure(profile, conversation);
     const files = await this.#filesFor(input);
+    const systemPrompt = await this.#systemPrompt(input, profile, procedure);
     const end = yield* this.#deps.runner.run({
       conversation,
       principal,
@@ -111,7 +123,7 @@ export class AgentService {
       provider,
       procedure,
       files,
-      systemPrompt: await this.#systemPrompt(input, profile, procedure),
+      systemPrompt,
       rehearsal: input.rehearsal,
       offline: input.offline,
       signal: input.signal,
@@ -149,7 +161,7 @@ export class AgentService {
       const asks = end.run.steps === 0 && /\?["')»*_\s]*$/.test(end.text);
       progress.questions = asks ? progress.questions + 1 : 0;
     }
-    const lost = end.stop === 'stuck' || progress.questions >= MAX_QUESTIONS;
+    const lost = end.stop === 'stuck' || progress.questions >= this.#options.maxQuestions;
     if (lost && principal.kind !== 'staff') {
       yield* this.#passOn(input, 'The agent made no progress');
     } else if (end.stop === 'stuck') {
@@ -215,16 +227,17 @@ export class AgentService {
     const { classifier, topics, ticketRows, logger } = this.#deps;
     const isStaff = principal.kind === 'staff';
     const answers = conversation.messages.filter((message) => message.role === 'assistant');
+    const [allTopics, allCategories] = isStaff
+      ? [[], []]
+      : await Promise.all([topics.list(), ticketRows.categories()]);
     const found = await classifier.classify(
       text,
       {
         procedures: profile.procedures.filter((procedure) => procedure.enabled),
         current: conversation.procedure?.name ?? null,
         previousAnswer: answers.at(-1)?.text ?? null,
-        topics: isStaff ? [] : (await topics.list()).filter((topic) => topic.status === 'active'),
-        categories: isStaff
-          ? []
-          : (await ticketRows.categories()).filter((item) => item.active).map((item) => item.key),
+        topics: allTopics.filter((topic) => topic.status === 'active'),
+        categories: allCategories.filter((item) => item.active).map((item) => item.key),
       },
       { principalKind: principal.kind, signal: input.signal },
     );
@@ -237,8 +250,9 @@ export class AgentService {
     if (!isStaff) await this.#countTopic(input, found);
     const { progress } = conversation;
     progress.negative = found?.negative ? progress.negative + 1 : 0;
-    if (progress.negative >= MAX_NEGATIVE)
-      return 'The customer said twice that the answer did not help';
+    if (progress.negative >= this.#options.maxComplaints) {
+      return 'The customer said several times that the answer did not help';
+    }
     for (const rule of profile.handoverRules) {
       if (rule.kind === 'keyword' && holdsWord(text, rule.value)) {
         return `The message holds the keyword "${rule.value}"`;
@@ -287,17 +301,14 @@ export class AgentService {
     const { conversation, principal } = input;
     const { context, settings, settingsRows, ticketRows, tickets, clock } = this.#deps;
     const isCustomer = principal.kind === 'customer';
-    const [{ instanceName }, host, categories] = await Promise.all([
+    const [{ instanceName }, host, categories, { items: open }] = await Promise.all([
       settings.current(),
       settingsRows.host(),
       isCustomer ? ticketRows.categories() : [],
-    ]);
-    const open =
       isCustomer && !input.rehearsal
-        ? (await ticketRows.list({ customerId: principal.id }, { limit: 5 })).items.filter(
-            (ticket) => ticket.status !== 'closed',
-          )
-        : [];
+        ? ticketRows.list({ customerId: principal.id, isOver: false }, { limit: 5 })
+        : { items: [] },
+    ]);
     return context.systemPrompt({
       profile,
       principal,

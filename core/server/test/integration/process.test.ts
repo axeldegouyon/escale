@@ -60,6 +60,18 @@ test('the server answers, runs its jobs, and stops cleanly when it is asked to',
   assert.ok(performance.now() - started < 8_000);
 });
 
+test('a job that stops the server at every try is given up', async () => {
+  await server.pool.query(
+    `INSERT INTO jobs (id, kind, payload, status, attempts, max_attempts, run_at, locked_until,
+       created_at, updated_at)
+     VALUES (gen_random_uuid(), 'webhook.event', '{}', 'running', 3, 3, now() - interval '1 hour',
+       now() - interval '1 minute', now(), now())`,
+  );
+  await server.drain();
+  const [failed] = await server.failedJobs();
+  assert.match(failed.last_error, /stopped during each try/);
+});
+
 test('the setup link is refused once an administrator exists', async () => {
   const { child, output } = start('cli.ts', server.environment, 'setup-link');
   const [code] = (await once(child, 'exit')) as [number];

@@ -14,6 +14,7 @@ const LOGO_MAX_AGE = 300;
 
 interface Dependencies {
   apiVersion: string;
+  passwordMinLength: number;
   reader: SettingsReader;
   settings: SettingsService;
   tickets: TicketService;
@@ -52,6 +53,7 @@ export function publicHandlers(
           .filter((category) => category.active)
           .map(({ id, key, labels }) => ({ id, key, label: labels })),
         theme: themeView(theme),
+        passwordMinLength: services.passwordMinLength,
       };
     },
     async getLogo() {

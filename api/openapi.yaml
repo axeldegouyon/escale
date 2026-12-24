@@ -4646,7 +4646,11 @@ components:
         - attachments
         - categories
         - theme
+        - passwordMinLength
       properties:
+        passwordMinLength:
+          type: integer
+          description: Shortest password of a member of the team.
         apiVersion:
           type: string
         instanceName:
@@ -7886,6 +7890,7 @@ components:
         - captchaProvider
         - captchaSiteKey
         - hasCaptchaSecret
+        - managedFields
       properties:
         instanceName:
           type: string
@@ -7948,7 +7953,16 @@ components:
             - 'null'
         hasCaptchaSecret:
           type: boolean
+        managedFields:
+          $ref: '#/components/schemas/ManagedFields'
       additionalProperties: false
+    ManagedFields:
+      type: object
+      description: >-
+        Fields that the environment of the server sets, with the name of the variable. They cannot be
+        changed here.
+      additionalProperties:
+        type: string
     GeneralSettingsInput:
       type: object
       minProperties: 1
@@ -8086,6 +8100,7 @@ components:
     EmailSettings:
       type: object
       required:
+        - driver
         - fromAddress
         - fromName
         - smtpHost
@@ -8095,7 +8110,14 @@ components:
         - hasSmtpPassword
         - dnsCheck
         - dnsCheckedAt
+        - managedFields
       properties:
+        driver:
+          type: string
+          enum:
+            - smtp
+            - http
+          description: What carries the emails, chosen in the environment of the server
         fromAddress:
           type:
             - string
@@ -8133,6 +8155,8 @@ components:
             - string
             - 'null'
           format: date-time
+        managedFields:
+          $ref: '#/components/schemas/ManagedFields'
       additionalProperties: false
     EmailSettingsInput:
       type: object
@@ -8222,6 +8246,7 @@ components:
         - tokenIssuer
         - tokenAudience
         - customerAttributes
+        - managedFields
       properties:
         tokenAlgorithm:
           type: string
@@ -8246,6 +8271,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AttributeRule'
+        managedFields:
+          $ref: '#/components/schemas/ManagedFields'
       additionalProperties: false
     HostSettingsInput:
       type: object

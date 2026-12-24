@@ -41,8 +41,6 @@ const TEXT_CONFIGS: Record<string, string> = {
 const CANDIDATES = 40;
 /** Constant of the reciprocal rank fusion. */
 const FUSION = 60;
-/** Similarity under which a passage has nothing to do with the question. */
-const MIN_SIMILARITY = 0.25;
 
 /** Writes a vector as pgvector reads it. */
 export function vectorLiteral(vector: number[]): string {
@@ -52,9 +50,12 @@ export function vectorLiteral(vector: number[]): string {
 /** Hybrid search: PostgreSQL full-text search and pgvector, merged by their ranks. */
 export class PgSearchIndex implements SearchIndex {
   readonly #database: Database;
+  readonly #minSimilarity: number;
 
-  constructor(database: Database) {
+  /** @param minSimilarity under it, a passage has nothing to do with the question. */
+  constructor(database: Database, minSimilarity: number) {
     this.#database = database;
+    this.#minSimilarity = minSimilarity;
   }
 
   async replaceChunks(
@@ -136,7 +137,7 @@ export class PgSearchIndex implements SearchIndex {
         FROM text_hits
         UNION ALL
         SELECT id, score, 1.0 / (${FUSION} + row_number() OVER (ORDER BY score DESC))
-        FROM vector_hits WHERE score >= ${MIN_SIMILARITY}
+        FROM vector_hits WHERE score >= ${this.#minSimilarity}
       ), merged AS (
         SELECT id, sum(points) AS points, max(score) AS score FROM ranked GROUP BY id
       )
@@ -203,14 +204,15 @@ export class PgSearchIndex implements SearchIndex {
   }
 
   async saveVectors(indexId: ID, vectors: { chunkId: ID; vector: number[] }[]): Promise<void> {
-    for (const { chunkId, vector } of vectors) {
-      // The passage may have been replaced while its vector was computed
-      await sql`
-        INSERT INTO chunk_embeddings (chunk_id, index_id, embedding)
-        SELECT id, ${indexId}, ${vectorLiteral(vector)}::vector
-        FROM knowledge_chunks WHERE id = ${chunkId}
-        ON CONFLICT DO NOTHING
-      `.execute(this.#database.db);
-    }
+    const ids = vectors.map((item) => item.chunkId);
+    const literals = vectors.map((item) => vectorLiteral(item.vector));
+    // A passage may have been replaced while its vector was computed: the join leaves it out
+    await sql`
+      INSERT INTO chunk_embeddings (chunk_id, index_id, embedding)
+      SELECT c.id, ${indexId}, v.vector::vector
+      FROM unnest(${ids}::uuid[], ${literals}::text[]) AS v (id, vector)
+      JOIN knowledge_chunks c ON c.id = v.id
+      ON CONFLICT DO NOTHING
+    `.execute(this.#database.db);
   }
 }

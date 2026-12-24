@@ -21,6 +21,17 @@ export type EventName =
   | 'action.awaiting_approval'
   | 'budget.reached';
 
+/** Events that someone may get an email about. */
+export const EMAIL_EVENTS = [
+  'ticket.created',
+  'ticket.replied',
+  'ticket.autosolved',
+  'ticket.overdue',
+  'handover.requested',
+  'action.awaiting_approval',
+  'budget.reached',
+] as const satisfies readonly EventName[];
+
 /** Something that happened, described by IDs, names and statuses, never by content. */
 export interface DomainEvent {
   readonly name: EventName;

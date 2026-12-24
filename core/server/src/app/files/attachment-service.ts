@@ -26,8 +26,12 @@ import type { SettingsReader } from '../admin/settings-reader.ts';
 import type { JobHandler } from '../jobs/job-runner.ts';
 
 const ORPHAN_HOURS = 24;
-const LINK_MINUTES = 5;
 const LINK_CONTEXT = 'attachment-link';
+
+export interface AttachmentOptions {
+  /** Minutes a download link stays valid. */
+  linkMinutes: number;
+}
 
 interface Dependencies {
   attachments: AttachmentRepository;
@@ -46,9 +50,11 @@ interface Dependencies {
 /** Receives files, checks them, and gives them back to those who may read them. */
 export class AttachmentService implements JobHandler {
   readonly #deps: Dependencies;
+  readonly #options: AttachmentOptions;
 
-  constructor(dependencies: Dependencies) {
+  constructor(dependencies: Dependencies, options: AttachmentOptions) {
     this.#deps = dependencies;
+    this.#options = options;
   }
 
   /** The largest file accepted, in bytes. */
@@ -163,7 +169,9 @@ export class AttachmentService implements JobHandler {
   /** Creates a link that opens a file for a few minutes, for those who may read it. */
   async createLink(principal: Principal, id: ID): Promise<{ token: string; expiresAt: Date }> {
     await this.find(principal, id);
-    const expiresAt = new Date(this.#deps.clock.now().getTime() + LINK_MINUTES * 60_000);
+    const expiresAt = new Date(
+      this.#deps.clock.now().getTime() + this.#options.linkMinutes * 60_000,
+    );
     const content = JSON.stringify({ id, until: expiresAt.getTime() });
     return { token: this.#deps.box.seal(content, LINK_CONTEXT).toString('base64url'), expiresAt };
   }

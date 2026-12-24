@@ -3,7 +3,9 @@ import type { NotificationService } from '../../app/events/notification-service.
 import type { WebhookService } from '../../app/events/webhook-service.ts';
 import type { ModelRouter } from '../../app/llm/model-router.ts';
 import { auditActor } from '../../app/tools/audit-service.ts';
+import type { ManagedSettings } from '../../domain/ports/admin.ts';
 import { requester, staffOf } from '../access.ts';
+import type { EmailSettings, HostSettings, Settings } from '../../domain/settings.ts';
 import type { HandlersOf } from '../types.ts';
 import {
   deliveryView,
@@ -21,6 +23,9 @@ interface Dependencies {
   notifications: NotificationService;
   models: ModelRouter;
   webhooks: WebhookService;
+  managed: ManagedSettings;
+  /** What carries the emails, so that the admin app asks only for what is used. */
+  emailDriver: 'smtp' | 'http';
 }
 
 /** Settings of the installation, emails, models and webhooks. */
@@ -54,24 +59,28 @@ export function settingsHandlers(
   | 'testWebhook'
   | 'listWebhookDeliveries'
 > {
-  const { settings, notifications, models, webhooks } = services;
+  const { settings, notifications, models, webhooks, managed, emailDriver } = services;
+  const general = (value: Settings) => generalView(value, managed.managedFields('general'));
+  const email = (value: EmailSettings) =>
+    emailSettingsView(value, emailDriver, managed.managedFields('email'));
+  const host = (value: HostSettings) => hostView(value, managed.managedFields('host'));
   return {
     async getGeneralSettings() {
-      return generalView(await settings.general());
+      return general(await settings.general());
     },
     async updateGeneralSettings(request) {
       const actor = auditActor(requester(request));
-      return generalView(await settings.updateGeneral(actor, request.body));
+      return general(await settings.updateGeneral(actor, request.body));
     },
     async getEmailSettings() {
-      return emailSettingsView(await settings.email());
+      return email(await settings.email());
     },
     async updateEmailSettings(request) {
       const actor = auditActor(requester(request));
-      return emailSettingsView(await settings.updateEmail(actor, request.body));
+      return email(await settings.updateEmail(actor, request.body));
     },
     async getHostSettings() {
-      return hostView(await settings.host());
+      return host(await settings.host());
     },
     async updateHostSettings(request) {
       const { customerAttributes, ...input } = request.body;
@@ -79,7 +88,7 @@ export function settingsHandlers(
         ...input,
         ...(customerAttributes ? { customerAttributeSchema: customerAttributes } : {}),
       };
-      return hostView(await settings.updateHost(auditActor(requester(request)), changes));
+      return host(await settings.updateHost(auditActor(requester(request)), changes));
     },
     async updateTheme(request) {
       return themeView(await settings.updateTheme(auditActor(requester(request)), request.body));

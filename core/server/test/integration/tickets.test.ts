@@ -163,6 +163,10 @@ describe('the life of a ticket', () => {
     await server.ok('rateTicket', { token: customer, path, body: { helpful: false } });
     await server.ok('rateTicket', { token: customer, path, body: { helpful: true } });
     assert.equal((await read(customer, ticket.id)).rating.helpful, true);
+    const { rows } = await server.pool.query(
+      `SELECT sum(value)::int AS total FROM report_counters WHERE metric = 'ratings'`,
+    );
+    assert.equal(rows[0].total, 1, 'a changed opinion is still one opinion');
     assert.equal((await setStatus(customer, ticket.id, 'open')).body.status, 'open');
   });
 
@@ -179,6 +183,13 @@ describe('the life of a ticket', () => {
   test('without an answer it is solved, then closed; a late reopening makes a linked one', async () => {
     const ticket = await open('c8');
     await reply(support, ticket.id, 'Is it fine now?');
+    // A message Escale writes itself is no reply: it must not put the deadline off for ever
+    server.clock.advance({ hours: 1 });
+    await server.pool.query(
+      `INSERT INTO ticket_messages (id, ticket_id, author_kind, visibility, origin, body, created_at)
+       VALUES (gen_random_uuid(), $1, 'support', 'public', 'system', 'Refund done', $2)`,
+      [ticket.id, server.clock.now()],
+    );
     await server.advance({ days: 8 });
     await server.drain('ticket.autosolve');
     support = (
@@ -195,7 +206,10 @@ describe('the life of a ticket', () => {
     await server.drain('ticket.close');
     const customer = await server.customer('c8');
     assert.equal((await read(customer, ticket.id)).ticket.status, 'closed');
+    // The category may have been turned off since: the request still gets through
+    await server.pool.query(`UPDATE ticket_categories SET active = false WHERE key = 'order'`);
     const again = (await setStatus(customer, ticket.id, 'open')).body;
+    await server.pool.query(`UPDATE ticket_categories SET active = true WHERE key = 'order'`);
     assert.notEqual(again.id, ticket.id);
     assert.equal(again.previousTicketId, ticket.id);
     support = (
@@ -238,6 +252,31 @@ describe('the life of a ticket', () => {
     assert.equal(merged.messages.filter((item: Loose) => item.body === NEW.description).length, 2);
     // The old number leads to the ticket that is left
     assert.equal((await read(customer, second.id)).ticket.id, first.id);
+    const [over, late] = [await open('m1'), await open('m1')];
+    await setStatus(server.admin, over.id, 'solved');
+    await setStatus(server.admin, over.id, 'closed');
+    assert.equal((await merge(late.id, over.id)).status, 409, 'nobody can answer there');
+  });
+
+  test('a merged ticket goes at the end of its retention, like the others', async () => {
+    const [kept, merged] = [await open('m3'), await open('m3')];
+    await server.ok('mergeTicket', {
+      token: server.admin,
+      path: { id: merged.id },
+      body: { intoId: kept.id },
+    });
+    await server.pool.query(
+      `UPDATE tickets SET closed_at = now() - interval '20 years' WHERE id = $1`,
+      [merged.id],
+    );
+    await server.drain('nightly');
+    const { rows } = await server.pool.query('SELECT id FROM tickets WHERE id = ANY($1)', [
+      [kept.id, merged.id],
+    ]);
+    assert.deepEqual(
+      rows.map((row: Loose) => row.id),
+      [kept.id],
+    );
   });
 });
 

@@ -81,15 +81,26 @@ export interface LlmCapabilities {
   embeddings: boolean;
 }
 
-/** One model of one provider. */
-export interface LLMProvider {
+/** A model that answers in a conversation and calls tools. */
+export interface ChatModel {
   chatStream(request: ChatRequest): AsyncIterable<ChatDelta>;
+}
+
+/** A model that fills an object that follows a schema. */
+export interface StructuredModel {
   structured(request: StructuredRequest): Promise<{ value: unknown; usage: LlmUsage }>;
+}
+
+/** A model that turns texts into vectors. */
+export interface EmbeddingModel {
   embed(
     texts: string[],
     context: LlmCallContext,
   ): Promise<{ vectors: number[][]; usage: LlmUsage }>;
 }
+
+/** One model of one provider. What it can really do is only known after its capability test. */
+export interface LLMProvider extends ChatModel, StructuredModel, EmbeddingModel {}
 
 /** A failure of the provider, told apart so that a fallback or a retry makes sense. */
 export class LlmError extends Error {

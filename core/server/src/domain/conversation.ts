@@ -87,19 +87,21 @@ export const CONVERSATION_TTL_HOURS = 24;
 /** Oldest tool results are cut to this size once the conversation grows long. */
 const OLD_RESULT_CHARS = 1_000;
 const RECENT_MESSAGES = 30;
-const MAX_MESSAGES = 200;
 
-/** Keeps a long conversation within the size a client can send back. */
-export function compact(conversation: Conversation): void {
+/**
+ * Keeps a long conversation within the size a client can send back.
+ * @param maxMessages number of messages kept; the oldest ones go first.
+ */
+export function compact(conversation: Conversation, maxMessages: number): void {
   const { messages } = conversation;
   for (const message of messages.slice(0, -RECENT_MESSAGES)) {
     if (message.role === 'tool' && message.content.length > OLD_RESULT_CHARS) {
       message.content = `${message.content.slice(0, OLD_RESULT_CHARS)}…`;
     }
   }
-  if (messages.length > MAX_MESSAGES) {
+  if (messages.length > maxMessages) {
     // Cut before a user message, so a tool result never loses the call it answers
-    let start = messages.length - MAX_MESSAGES;
+    let start = messages.length - maxMessages;
     while (start < messages.length && messages[start]?.role !== 'user') start += 1;
     conversation.messages = messages.slice(start);
   }

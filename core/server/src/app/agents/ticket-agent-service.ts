@@ -162,7 +162,7 @@ export class TicketAgentService implements JobHandler {
     autonomous: boolean,
   ): Promise<void> {
     const { tickets, ticketRows } = this.#deps;
-    for (const run of conversation.runs) await ticketRows.saveRun(ticket.id, run);
+    await ticketRows.saveRuns(ticket.id, conversation.runs);
     const answers = conversation.messages.flatMap((message) =>
       message.role === 'assistant' && message.runId === end?.run.id && message.text.trim() !== ''
         ? [message.text]

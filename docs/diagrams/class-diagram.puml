@@ -326,6 +326,9 @@ package "Application  (src/app)" as A #E8F5E9 {
 package "Domain  (src/domain)" as D #FFF8E1 {
   package "Ports (interfaces owned by the domain)" as DP #FFF8E1 {
     interface SettingsRepository <<Repository>>
+    interface ManagedSettings {
+      +managedFields()
+    }
     interface AuditLog {
       +append(), appendToolCall(), list(), listToolCalls()
     }
@@ -370,9 +373,16 @@ package "Domain  (src/domain)" as D #FFF8E1 {
       +saveVectors()
     }
     interface LlmConfigRepository <<Repository>>
-    interface LLMProvider {
-      +chatStream(), structured(), embed()
+    interface ChatModel {
+      +chatStream()
     }
+    interface StructuredModel {
+      +structured()
+    }
+    interface EmbeddingModel {
+      +embed()
+    }
+    interface LLMProvider
     interface UnitOfWork {
       +withinTx()
     }
@@ -386,7 +396,7 @@ package "Domain  (src/domain)" as D #FFF8E1 {
       +enqueue()
     }
     interface JobStore {
-      +claim(), complete(), retry(), fail()
+      +claim(), extend(), complete(), retry(), fail()
     }
     interface RealtimeBroker {
       +notify(), subscribe()
@@ -737,6 +747,10 @@ package "Infrastructure  (src/infra)" as I #ECEFF1 {
   package "Email   no-reply, outbound only" as E #ECEFF1 {
     class DnsEmailChecker
     class SmtpEmailSender <<Adapter>>
+    class HttpEmailSender <<Adapter, signed requests>>
+  }
+  package "Settings" as ST #ECEFF1 {
+    class EnvironmentSettings <<Decorator, variables win>>
   }
   package "Security, identity and time" as S #ECEFF1 {
     class HttpCaptchaVerifier <<Adapter>>
@@ -978,6 +992,12 @@ PasswordHasher <|.. Argon2idHasher
 SecretBox <|.. AesGcmSecretBox
 EmailDnsChecker <|.. DnsEmailChecker
 EmailSender <|.. SmtpEmailSender
+EmailSender <|.. HttpEmailSender
+SettingsRepository <|.. EnvironmentSettings
+ManagedSettings <|.. EnvironmentSettings
+ChatModel <|-- LLMProvider
+StructuredModel <|-- LLMProvider
+EmbeddingModel <|-- LLMProvider
 MalwareScanner <|.. ClamAvScanner
 EncryptedFileStorage <|.. EncryptingFileStorage
 FileStorage <|.. LocalFileStorage

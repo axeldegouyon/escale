@@ -126,7 +126,7 @@ export function renderEmail(
   kind: EmailKind,
   language: Language,
   content: EmailContent,
-): Omit<OutgoingEmail, 'to'> {
+): Pick<OutgoingEmail, 'subject' | 'text' | 'html'> {
   const code = language.startsWith('fr') ? 'fr' : 'en';
   const template = (code === 'fr' ? FR : EN)[kind];
   const footer = kind === 'contact' ? '' : FOOTERS[code];

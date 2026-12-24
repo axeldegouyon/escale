@@ -37,19 +37,35 @@ export class PgJobQueue implements JobQueue, JobStore {
   async claim(kinds: readonly JobKind[], leaseSeconds: number): Promise<Job | null> {
     const now = this.#clock.now();
     const lockedUntil = new Date(now.getTime() + leaseSeconds * 1000);
-    // A job whose lease is over belonged to an instance that stopped: another one takes it
+    // A job whose lease is over belonged to an instance that stopped: another one takes it, unless
+    // it already had all its tries, since it may be what stops the instances
     const { rows } = await sql<Job>`
+      WITH exhausted AS (
+        UPDATE jobs SET status = 'failed', locked_until = NULL, updated_at = ${now},
+          last_error = 'The server stopped during each try'
+        WHERE status = 'running' AND locked_until < ${now} AND attempts >= max_attempts
+      )
       UPDATE jobs SET status = 'running', attempts = attempts + 1,
         locked_until = ${lockedUntil}, updated_at = ${now}
       WHERE id = (
         SELECT id FROM jobs
         WHERE kind = ANY(${kinds}) AND (
-          (status = 'queued' AND run_at <= ${now}) OR (status = 'running' AND locked_until < ${now})
+          (status = 'queued' AND run_at <= ${now}) OR (status = 'running' AND locked_until < ${now} AND attempts < max_attempts)
         )
         ORDER BY run_at LIMIT 1 FOR UPDATE SKIP LOCKED
       )
       RETURNING id, kind, payload, attempts, max_attempts`.execute(this.#database.db);
     return rows[0] ?? null;
+  }
+
+  async extend(id: ID, leaseSeconds: number): Promise<void> {
+    const now = this.#clock.now();
+    await this.#database.db
+      .updateTable('jobs')
+      .set({ lockedUntil: new Date(now.getTime() + leaseSeconds * 1000), updatedAt: now })
+      .where('id', '=', id)
+      .where('status', '=', 'running')
+      .execute();
   }
 
   async complete(id: ID): Promise<void> {

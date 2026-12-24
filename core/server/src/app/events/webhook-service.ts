@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { invalid, notFound } from '../../domain/errors.ts';
 import { WEBHOOK_EVENTS, type DomainEvent, type WebhookEventName } from '../../domain/events.ts';
 import { newId, type ID } from '../../domain/ids.ts';
@@ -11,6 +11,7 @@ import type {
   WebhookSender,
 } from '../../domain/ports/communication.ts';
 import type { Clock, JobQueue, SecretBox, UnitOfWork } from '../../domain/ports/platform.ts';
+import { SIGNATURE_HEADER, signBody } from '../../domain/signature.ts';
 import type { JobHandler } from '../jobs/job-runner.ts';
 import type { AuditActor, AuditService } from '../tools/audit-service.ts';
 
@@ -22,16 +23,6 @@ interface Dependencies {
   audit: AuditService;
   tx: UnitOfWork;
   clock: Clock;
-}
-
-/**
- * Signs the body of a webhook.
- * The time is part of what is signed, so an old request cannot be sent again.
- */
-export function signWebhook(secret: string, body: string, time: Date): string {
-  const seconds = Math.floor(time.getTime() / 1000);
-  const signature = createHmac('sha256', secret).update(`${seconds}.${body}`).digest('hex');
-  return `t=${seconds},v1=${signature}`;
 }
 
 /** Tells the host app what happened, through signed requests retried for a day. */
@@ -168,7 +159,7 @@ export class WebhookService implements JobHandler {
           'content-type': 'application/json',
           'user-agent': 'Escale',
           'escale-event': delivery.event,
-          'escale-signature': signWebhook(secret, body, clock.now()),
+          [SIGNATURE_HEADER]: signBody(secret, body, clock.now()),
         },
         body,
       );

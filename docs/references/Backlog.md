@@ -40,6 +40,7 @@ As the operator, I want configuration from environment variables and secrets sto
 **Acceptance criteria**
 
 - Given a missing required variable, when Escale starts, then it names the variable and exits.
+- Given a value that may differ between two stores, when the operator sets its variable in `.env`, then Escale uses it without a new image; for a setting of the admin app, the variable wins and the field shows as fixed.
 - Given an LLM key or a connector credential saved in settings, when the database is read directly, then only ciphertext is visible.
 
 | | |
@@ -441,7 +442,7 @@ As a customer or a staff member, I want an email when something waits for me, so
 
 | | |
 |---|---|
-| Technical | `EmailSender` interface with an SMTP adapter; templates in French and English; emails are sent from a no-reply address, with a footer saying how to answer (in the chat or on the ticket). Escale reads no mailbox. |
+| Technical | `EmailSender` interface with an SMTP adapter and a signed HTTP one, for any other service; templates in French and English; emails are sent from a no-reply address, with a footer saying how to answer (in the chat or on the ticket). Escale reads no mailbox. |
 | Security | Emails hold a summary and a link, never tool data or attachments; links require a session or a one-time token. |
 | Priority | Must |
 | Depends on | US-02, US-06, US-22 |
@@ -833,7 +834,7 @@ The Web template uses React with TypeScript and Vite, as static single-page apps
 
 | | |
 |---|---|
-| Technical | Part of the Escale Web template, in its own package and image (static files behind a small web server), configured with the Core's URL; TypeScript, React and Vite (single-page app, no server rendering), on `@escale/sdk` only; translations in JSON files open to contributors. |
+| Technical | Part of the Escale Web template, in its own package and image (static files behind a small web server), configured with the Core's URL; TypeScript, React and Vite (single-page app, no server rendering), on `@escale/sdk` only; translations in JSON files open to contributors; `Analytics` interface with adapters for Umami and for any HTTP service, off by default and without personal data. |
 | Security | Strict Content Security Policy; no third-party scripts or trackers; agent text rendered as sanitized Markdown, never as HTML. |
 | Priority | Must |
 | Depends on | US-26, US-35, US-36, US-44 |

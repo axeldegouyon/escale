@@ -109,6 +109,16 @@ export class PgStaffRepository implements StaffRepository {
       .executeTakeFirst();
     return result.numUpdatedRows > 0n;
   }
+
+  async useTotpStep(staffId: ID, step: number, now: Date): Promise<boolean> {
+    const result = await this.#database.db
+      .updateTable('staffUsers')
+      .set({ totpLastStep: step, updatedAt: now })
+      .where('id', '=', staffId)
+      .where((eb) => eb.or([eb('totpLastStep', 'is', null), eb('totpLastStep', '<', step)]))
+      .executeTakeFirst();
+    return result.numUpdatedRows > 0n;
+  }
 }
 
 export class PgCustomerRepository implements CustomerRepository {
@@ -318,17 +328,10 @@ export class PgApiKeyRepository implements ApiKeyRepository {
   }
 
   async touch(id: ID, now: Date): Promise<void> {
-    // Once a minute is precise enough and spares a write on every request
     await this.#database.db
       .updateTable('apiKeys')
       .set({ lastUsedAt: now })
       .where('id', '=', id)
-      .where((eb) =>
-        eb.or([
-          eb('lastUsedAt', 'is', null),
-          eb('lastUsedAt', '<', new Date(now.getTime() - 60_000)),
-        ]),
-      )
       .execute();
   }
 

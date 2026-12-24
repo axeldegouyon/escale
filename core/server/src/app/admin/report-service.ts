@@ -110,8 +110,11 @@ export class ReportService {
   async #actions(from: string, to: string): Promise<ActionFigures[]> {
     const fields = ['proposed', 'confirmed', 'executed', 'rejected', 'failed'] as const;
     const byTool = new Map<string, ActionFigures>();
-    for (const field of fields) {
-      for (const { dimension, value } of await this.#counters.sum(`actions_${field}`, from, to)) {
+    const counters = await Promise.all(
+      fields.map((field) => this.#counters.sum(`actions_${field}`, from, to)),
+    );
+    for (const [index, field] of fields.entries()) {
+      for (const { dimension, value } of counters[index]!) {
         const line = byTool.get(dimension) ?? {
           tool: dimension,
           proposed: 0,

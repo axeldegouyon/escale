@@ -50,7 +50,6 @@ import { ToolGateway } from './app/tools/tool-gateway.ts';
 import { ToolService } from './app/tools/tool-service.ts';
 import type { Config } from './config/config.ts';
 import type { JobKind } from './domain/job.ts';
-import type { LlmProviderFactory } from './domain/ports/llm.ts';
 import type { Clock, Logger } from './domain/ports/platform.ts';
 import type { ToolConnector } from './domain/ports/tools.ts';
 import { RateLimiter } from './domain/rate-limiter.ts';
@@ -67,14 +66,12 @@ import { JwtHostTokenVerifier } from './infra/crypto/host-token-verifier.ts';
 import { Argon2idHasher } from './infra/crypto/password-hasher.ts';
 import { AesGcmSecretBox } from './infra/crypto/secret-box.ts';
 import { DnsEmailChecker } from './infra/email/dns-checker.ts';
-import { SmtpEmailSender } from './infra/email/smtp-email-sender.ts';
+import { createEmailSender } from './infra/email/create-email-sender.ts';
 import { ClamAvScanner } from './infra/files/clamav-scanner.ts';
+import { createFileStorage } from './infra/files/create-file-storage.ts';
 import { EncryptingFileStorage } from './infra/files/encrypting-file-storage.ts';
-import { LocalFileStorage } from './infra/files/local-file-storage.ts';
-import { S3FileStorage } from './infra/files/s3-file-storage.ts';
-import { AnthropicCompatibleProvider } from './infra/llm/anthropic-provider.ts';
+import { llmProviderFactory } from './infra/llm/create-llm-provider.ts';
 import { FallbackProvider, MeteringProvider, RedactingProvider } from './infra/llm/decorators.ts';
-import { OpenAICompatibleProvider } from './infra/llm/openai-provider.ts';
 import {
   PgAuditLog,
   PgCounterRepository,
@@ -115,6 +112,7 @@ import {
   PgPendingActionRepository,
   PgToolRepository,
 } from './infra/postgres/tool-repositories.ts';
+import { EnvironmentSettings } from './infra/settings/environment-settings.ts';
 import { HttpWebhookSender } from './infra/webhooks/http-webhook-sender.ts';
 import { McpEndpoint } from './mcp/mcp-endpoint.ts';
 import { Contract } from './rest/contract.ts';
@@ -145,12 +143,6 @@ export interface Application {
   close(): Promise<void>;
 }
 
-/** Builds the adapter that speaks the protocol of a provider. */
-const createAdapter: LlmProviderFactory = (config, model) =>
-  config.kind === 'anthropic'
-    ? new AnthropicCompatibleProvider(config, model)
-    : new OpenAICompatibleProvider(config, model);
-
 /**
  * Builds the application from its configuration: the one place that knows every class.
  * @param clock replaced by the tests that need to travel in time.
@@ -169,14 +161,15 @@ export function createApplication(
   const broker = new PgNotifyBroker(tx, config.databaseUrl, logger);
   const events = new PgOutboxPublisher(jobs, broker);
   const limiter = new RateLimiter(clock);
-  const files =
-    config.files.driver === 's3'
-      ? new S3FileStorage(config.files)
-      : new LocalFileStorage(config.files.directory);
+  const files = createFileStorage(config.files);
   const storage = new EncryptingFileStorage(files, box);
 
   // Repositories
-  const settingsRows = new PgSettingsRepository(tx);
+  const settingsRows = new EnvironmentSettings(
+    new PgSettingsRepository(tx),
+    config.managedSettings,
+    box,
+  );
   const counters = new PgCounterRepository(tx, clock);
   const staffRows = new PgStaffRepository(tx);
   const customers = new PgCustomerRepository(tx);
@@ -197,24 +190,32 @@ export function createApplication(
   // Settings, identity and models
   const settings = new SettingsReader(settingsRows, clock);
   const audit = new AuditService(new PgAuditLog(tx), clock);
-  const settingsService = new SettingsService({
-    ...{ settings: settingsRows, reader: settings, files, box, audit, tx, clock },
-    dns: new DnsEmailChecker(),
-  });
+  const settingsService = new SettingsService(
+    {
+      ...{ settings: settingsRows, reader: settings, files, box, audit, tx, clock },
+      dns: new DnsEmailChecker(),
+    },
+    { logoMaxBytes: config.logoMaxBytes },
+  );
   const accessTokens = new HmacAccessTokens(config.masterKey, clock);
-  const auth = new AuthService({
-    ...{ staff: staffRows, customers, sessions, apiKeys, oneTimeTokens },
-    ...{ tokens: accessTokens, box, settings, audit, tx, clock },
-    hasher: new Argon2idHasher(),
-  });
-  const staff = new StaffService({
-    ...{ staff: staffRows, sessions, oneTimeTokens, settings, audit, tx, clock },
-  });
+  const auth = new AuthService(
+    {
+      ...{ staff: staffRows, customers, sessions, apiKeys, oneTimeTokens },
+      ...{ tokens: accessTokens, box, settings, audit, tx, clock },
+      hasher: new Argon2idHasher(),
+    },
+    config.identity,
+  );
+  const staff = new StaffService(
+    { staff: staffRows, sessions, oneTimeTokens, settings, audit, tx, clock },
+    config.identity,
+  );
   const identity = new CustomerIdentityService({
     ...{ customers, settings: settingsRows, auth, tokens: accessTokens, box, clock },
     verifier: new JwtHostTokenVerifier(clock),
     captcha: new HttpCaptchaVerifier(logger),
   });
+  const createAdapter = llmProviderFactory(config.llm);
   const metered = (choice: ModelChoice) =>
     new MeteringProvider(
       createAdapter(choice.provider, choice.model),
@@ -239,30 +240,44 @@ export function createApplication(
     ...{ tx, box, clock, logger },
     compose: (main, fallback) =>
       new RedactingProvider(
-        new FallbackProvider(metered(main), fallback ? metered(fallback) : null, logger),
+        new FallbackProvider(
+          metered(main),
+          fallback ? metered(fallback) : null,
+          config.llm.tries,
+          logger,
+        ),
       ),
   });
 
   // Tickets, knowledge and notifications
-  const attachments = new AttachmentService({
-    ...{ attachments: attachmentRows, tickets: ticketRows, storage, settings, box, jobs },
-    ...{ tx, clock, logger },
-    scanner: config.clamav ? new ClamAvScanner(config.clamav.host, config.clamav.port) : null,
-  });
+  const attachments = new AttachmentService(
+    {
+      ...{ attachments: attachmentRows, tickets: ticketRows, storage, settings, box, jobs },
+      ...{ tx, clock, logger },
+      scanner: config.clamav ? new ClamAvScanner(config.clamav.host, config.clamav.port) : null,
+    },
+    { linkMinutes: config.fileLinkMinutes },
+  );
   const tickets = new TicketService({
     ...{ tickets: ticketRows, staff: staffRows, attachments, settings, counters, events },
     ...{ jobs, audit, tx, clock },
   });
-  const knowledge = new KnowledgeService({
-    ...{ knowledge: knowledgeRows, index: new PgSearchIndex(tx), models, settings, jobs },
-    ...{ audit, tx, clock, logger },
-  });
-  const notifications = new NotificationService({
-    ...{ settings: settingsRows, staff: staffRows, customers, tickets: ticketRows, events },
-    ...{ jobs, tx, clock, logger },
-    emails: new PgEmailRepository(tx),
-    sender: new SmtpEmailSender(box),
-  });
+  const knowledge = new KnowledgeService(
+    {
+      ...{ knowledge: knowledgeRows, models, settings, jobs, audit, tx, clock, logger },
+      index: new PgSearchIndex(tx, config.knowledge.minSimilarity),
+    },
+    config.knowledge,
+  );
+  const notifications = new NotificationService(
+    {
+      ...{ settings: settingsRows, staff: staffRows, customers, tickets: ticketRows, events },
+      ...{ jobs, tx, clock, logger },
+      emails: new PgEmailRepository(tx),
+      sender: createEmailSender(config.email, settingsRows, box, clock),
+    },
+    { ...config.limits, groupingMinutes: config.emailGroupingMinutes },
+  );
   const webhookSender = new HttpWebhookSender(config.webhooksPrivateNetwork);
   const webhooks = new WebhookService({
     ...{ sender: webhookSender, jobs, box, audit, tx, clock },
@@ -272,10 +287,13 @@ export function createApplication(
 
   // Tools
   const schemas = new JsonSchemas();
-  const actions = new ActionService({
-    ...{ tx, jobs, box, settings, audit, events, clock },
-    actions: new PgPendingActionRepository(tx),
-  });
+  const actions = new ActionService(
+    {
+      ...{ tx, jobs, box, settings, audit, events, clock },
+      actions: new PgPendingActionRepository(tx),
+    },
+    { approvalDays: config.approvalDays },
+  );
   const builtins = new BuiltinConnector();
   const http = new HttpConnector(
     connectorRows,
@@ -283,7 +301,13 @@ export function createApplication(
     box,
     logger,
   );
-  const database = new DatabaseConnector(connectorRows, policyRows, box, logger);
+  const database = new DatabaseConnector(
+    connectorRows,
+    policyRows,
+    box,
+    logger,
+    config.hostDatabase,
+  );
   const gateway = new ToolGateway({
     ...{ tools: toolRows, actions, audit, counters, box, clock, logger },
     // The order is the security of the pipeline: who, for whom, with what, how often, by which rules
@@ -291,7 +315,7 @@ export function createApplication(
       new VisibilityPolicy(),
       new BindingPolicy(),
       new SchemaPolicy(schemas),
-      new LimitPolicy(limiter),
+      new LimitPolicy(limiter, config.limits.toolCallsPerMinute),
       new ProcedurePolicy(new RuleEvaluator(), clock),
       new ConfirmationPolicy(),
       new OwnershipPolicy(),
@@ -316,12 +340,15 @@ export function createApplication(
 
   // Agents
   const context = new ContextBuilder();
-  const agents = new AgentService({
-    ...{ context, profiles: profileRows, topics, ticketRows, tickets, handover, attachments },
-    ...{ models, settings, settingsRows, counters, clock, logger },
-    runner: new AgentRunner({ gateway, context, clock, logger }),
-    classifier: new RequestClassifier(models, logger),
-  });
+  const agents = new AgentService(
+    {
+      ...{ context, profiles: profileRows, topics, ticketRows, tickets, handover, attachments },
+      ...{ models, settings, settingsRows, counters, clock, logger },
+      runner: new AgentRunner({ gateway, context, clock, logger }, config.agent),
+      classifier: new RequestClassifier(models, logger),
+    },
+    config.agent,
+  );
   const simulations = new SimulationService({
     ...{ profiles: profileRows, agents, models, audit, clock },
     simulations: new PgSimulationRepository(tx),
@@ -333,10 +360,13 @@ export function createApplication(
   const decisions = new ActionDecisionService({
     ...{ actions, gateway, tickets, auth, staff: staffRows, customers, apiKeys, counters, tx },
   });
-  const conversations = new ConversationService({
-    ...{ agents, gateway, profiles: profileRows, decisions, handover, tickets, ticketRows },
-    ...{ customers: identity, attachments, settings, counters, events, box, clock },
-  });
+  const conversations = new ConversationService(
+    {
+      ...{ agents, gateway, profiles: profileRows, decisions, handover, tickets, ticketRows },
+      ...{ customers: identity, attachments, settings, counters, events, box, tx, clock },
+    },
+    { maxMessages: config.agent.conversationMaxMessages },
+  );
   const ticketAgent = new TicketAgentService({
     ...{ agents, profiles: profileRows, tickets, ticketRows, customers, actions, decisions },
     ...{ models, jobs, clock, logger },
@@ -348,23 +378,29 @@ export function createApplication(
     ...{ topics, tickets: ticketRows, ticketService: tickets, counters, reports, models },
     ...{ audit, tx, clock, logger },
   });
-  const privacy = new PrivacyService({
-    ...{ privacy: privacyRows, customers, tickets: ticketRows, attachmentRows, attachments },
-    ...{ storage, jobs, audit, tx, clock },
-  });
+  const privacy = new PrivacyService(
+    {
+      ...{ privacy: privacyRows, customers, tickets: ticketRows, attachmentRows, attachments },
+      ...{ storage, jobs, audit, tx, clock },
+    },
+    { exportDays: config.exportDays },
+  );
   const suggestions = new SuggestionService({
     ...{ knowledge: knowledgeRows, search: knowledge, tickets: ticketRows, models, clock, logger },
   });
-  const retention = new RetentionService({
-    ...{ retention: privacyRows, tickets: ticketRows, attachmentRows, attachments, settings },
-    ...{ jobs, clock, logger },
-    tasks: [
-      { name: 'privacy archives', run: () => privacy.deleteExpiredArchives() },
-      { name: 'data policies', run: () => policies.checkSchemas() },
-      { name: 'knowledge suggestions', run: () => suggestions.suggest() },
-      { name: 'topics', run: () => insights.suggest() },
-    ],
-  });
+  const retention = new RetentionService(
+    {
+      ...{ retention: privacyRows, tickets: ticketRows, attachmentRows, attachments, settings },
+      ...{ jobs, clock, logger },
+      tasks: [
+        { name: 'privacy archives', run: () => privacy.deleteExpiredArchives() },
+        { name: 'data policies', run: () => policies.checkSchemas() },
+        { name: 'knowledge suggestions', run: () => suggestions.suggest() },
+        { name: 'topics', run: () => insights.suggest() },
+      ],
+    },
+    { nightHour: config.nightHour, detailsDays: config.detailsRetentionDays },
+  );
   builtins.register([
     ...supportTools({ tickets, handover, knowledge, notifications, customers }),
     ...adminTools({
@@ -403,15 +439,12 @@ export function createApplication(
   const router = createRouter({
     ...{ contract, auth, settings, limiter, logger, config, shutdown: shutdown.signal },
     mcp: (request, principal) => mcp.handle(request, principal),
-    ready: () =>
-      tx.pool.query('SELECT 1').then(
-        () => true,
-        () => false,
-      ),
+    ready: () => tx.ping(),
     handlers: {
       ...publicHandlers({
         ...{ apiVersion: contract.version, reader: settings, settings: settingsService },
         ...{ tickets, attachments, identity, notifications },
+        passwordMinLength: config.identity.passwordMinLength,
       }),
       ...sessionHandlers({ auth, identity, staff, settings }),
       ...staffHandlers({ auth, staff }),
@@ -423,7 +456,10 @@ export function createApplication(
       ...toolHandlers({ tools, policies, gateway, identity, audit }),
       ...agentHandlers({ profiles, simulations }),
       ...knowledgeHandlers(knowledge),
-      ...settingsHandlers({ settings: settingsService, notifications, models, webhooks }),
+      ...settingsHandlers({
+        ...{ settings: settingsService, notifications, models, webhooks, managed: settingsRows },
+        emailDriver: config.email.driver,
+      }),
       ...reportHandlers({ reports, insights, models, audit, privacy }),
     },
   });

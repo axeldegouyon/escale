@@ -41,7 +41,8 @@
 | Host app database | Third party | Called by us | Database connector to PostgreSQL, with separate read and write roles |
 | LLM providers | Third party | Called by us | OpenAI-compatible (Responses API or Chat Completions) or Anthropic-compatible (Messages API) |
 | Escale database | Internal | Called by us | PostgreSQL with pgvector; also carries the job queue and `LISTEN/NOTIFY` between instances |
-| SMTP server | Third party | Called by us | Outbound email from a no-reply address; Escale reads no mailbox |
+| Email service | Third party | Called by us | Outbound email from a no-reply address, over SMTP or a signed HTTP request; Escale reads no mailbox |
+| Analytics (optional) | Third party | Called by the browser | Page views and events of the customer app and the widget, without personal data |
 | File storage | Internal / Third party | Called by us | Local disk or S3-compatible storage |
 | CAPTCHA provider (optional) | Third party | Called by us | Token verification for visitors |
 | ClamAV (optional) | Third party | Called by us | Malware scan of uploaded files |
@@ -61,16 +62,16 @@
 
 | Module | Role | Main classes |
 |---|---|---|
-| Platform | Configuration, routing, persistence, jobs, health, secrets, rate limits | `createApplication`, `Config`, `createRouter`, `Contract`, `UnitOfWork`, `SecretBox`, `reencryptSecrets`, `RateLimiter`, `JobQueue`, `JobStore`, `JobRunner`, `JobHandler`, `Clock` |
+| Platform | Configuration, routing, persistence, jobs, health, secrets, rate limits | `createApplication`, `Config`, `EnvironmentSettings`, `createRouter`, `Contract`, `UnitOfWork`, `SecretBox`, `reencryptSecrets`, `RateLimiter`, `JobQueue`, `JobStore`, `JobRunner`, `JobHandler`, `Clock` |
 | Identity | Staff, customers, visitors, sessions, API keys | `AuthService`, `StaffService`, `CustomerIdentityService`, `Principal`, `Role`, `AccessTokens`, `PasswordHasher`, `HostTokenVerifier`, `CaptchaVerifier` |
-| LLM access | Provider choice, fallback, redaction, budgets | `ModelRouter`, `LLMProvider`, `OpenAICompatibleProvider`, `AnthropicCompatibleProvider`, `FallbackProvider`, `RedactingProvider`, `MeteringProvider` |
+| LLM access | Provider choice, fallback, redaction, budgets | `ModelRouter`, `LLMProvider` (`ChatModel`, `StructuredModel`, `EmbeddingModel`), `OpenAICompatibleProvider`, `AnthropicCompatibleProvider`, `FallbackProvider`, `RedactingProvider`, `MeteringProvider` |
 | Tools | Registry, policy pipeline, connectors, confirmations, audit, MCP | `ToolGateway`, `ToolPolicy`, `ProcedurePolicy`, `RuleEvaluator`, `ToolService`, `DataPolicyService`, `ToolDefinition`, `ToolConnector`, `BuiltinConnector` (`support-tools.ts`, `admin-tools.ts`, `draft-tools.ts`), `HttpConnector`, `EgressGuard`, `DatabaseConnector`, `DataPolicy`, `SqlBuilder`, `SchemaIntrospector`, `PrincipalAssertions`, `ActionService`, `ActionDecisionService`, `PendingAction`, `McpEndpoint`, `AuditService`, `AuditLog` |
 | Procedures | Playbooks and their choice for a request | `RequestClassifier`, `Procedure`; they are versioned with their agent profile |
 | Knowledge | Collections, documents, search, suggestions | `KnowledgeService`, `SuggestionService`, `KnowledgeDocument`, `SearchIndex`, `PgSearchIndex` |
 | Agents and chat | Agent loop, profiles, guards, conversations, simulations | `AgentService`, `AgentRunner`, `ContextBuilder`, `OutputGuard`, `TicketAgentService`, `AgentProfileService`, `AgentProfile`, `ConversationService`, `Conversation`, `SimulationService` |
 | Tickets | Lifecycle, handover, inbox, deadlines, overdue alerts | `TicketService`, `Ticket`, `TicketStatus`, `AuthorKind`, `HandoverService`, `TicketDeadlineService` |
 | Files | Uploads, encryption, malware scan | `AttachmentService`, `Attachment`, `FileStorage`, `LocalFileStorage`, `S3FileStorage`, `EncryptingFileStorage`, `MalwareScanner` |
-| Events, email and webhooks | Reactions to domain events, live updates | `DomainEvent`, `EventPublisher`, `PgOutboxPublisher`, `NotificationService`, `EmailSender`, `EmailDnsChecker`, `RealtimeBroker`, `LiveUpdateService`, `WebhookService`, `WebhookSender` |
+| Events, email and webhooks | Reactions to domain events, live updates | `DomainEvent`, `EventPublisher`, `PgOutboxPublisher`, `NotificationService`, `EmailSender`, `SmtpEmailSender`, `HttpEmailSender`, `EmailDnsChecker`, `RealtimeBroker`, `LiveUpdateService`, `WebhookService`, `WebhookSender` |
 | Administration and insights | Settings, reports, topics | `SettingsService`, `SettingsReader`, `ReportService`, `InsightService` |
 | Privacy | Export, erasure, retention | `PrivacyService`, `RetentionService` |
 | SDK | Typed calls, chat client, client-tool handlers | `EscaleClient`, `Chat` |
@@ -102,16 +103,17 @@
 
 | Pattern | Where | Why |
 |---|---|---|
-| Hexagonal (ports and adapters) | `core/server/src` | Business rules stay independent of PostgreSQL, SMTP, LLMs, files and the host app |
+| Hexagonal (ports and adapters) | `core/server/src` | Business rules stay independent of PostgreSQL, the email service, LLMs, files and the host app |
 | Modular monolith | `core/server/src/app` | One process to self-host, with clear module borders |
 | Facade | `ToolGateway`, `AgentService` | One entry for every tool call and one for every agent turn |
 | Chain of Responsibility | `ToolPolicy`, middleware of `createRouter`, output guards | Ordered checks, each able to stop a call, a request or an answer |
-| Strategy | `ToolConnector`, `LLMProvider`, `ModelRouter` | How a tool runs and which model answers are chosen at run time from configuration |
+| Strategy | `ToolConnector`, `LLMProvider`, `ModelRouter`, `EmailSender`, `FileStorage`; `Analytics` in the Web template | How a tool runs, which model answers and which service sends the emails are chosen from the configuration |
+| Factory | `createEmailSender`, `createFileStorage`, `llmProviderFactory` | The one place that knows every adapter of a port: a new one is a class and a line there |
 | Builder | `SqlBuilder` | The only code path that builds SQL from a data policy for the host database, so there is one place to test against injection and scope escapes |
 | Interpreter | `RuleEvaluator` | Procedure rules are data evaluated by a closed set of operators, never code |
 | State | `TicketStatus`, `PendingActionStatus`, `ConversationStatus`, `AgentRunStatus` | Allowed transitions, deadlines and resumption in one place each |
 | Adapter | `core/server/src/infra`, `core/server/src/mcp` | Third-party APIs and protocols behind Escale's own interfaces |
-| Decorator | `FallbackProvider`, `RedactingProvider`, `MeteringProvider`, `EncryptingFileStorage` | Fallback, redaction, metering and file encryption without changing the adapters |
+| Decorator | `FallbackProvider`, `RedactingProvider`, `MeteringProvider`, `EncryptingFileStorage`, `EnvironmentSettings` | Fallback, redaction, metering, file encryption and settings fixed by the environment, without changing the adapters |
 | Repository | `core/server/src/domain` (interfaces), `core/server/src/infra/postgres` | Persistence stays out of the domain; tests use in-memory fakes |
 | Unit of Work | `UnitOfWork`, `PgUnitOfWork` | Related writes and their outbox jobs are saved together or not at all |
 | Observer and Transactional Outbox | `EventPublisher`, `NotificationService`, `WebhookService`, `LiveUpdateService` | Events trigger emails, webhooks and live updates from the same transaction, so none is lost |
@@ -161,7 +163,8 @@ escale/
         clock/          the system clock behind the Clock port
         connectors/     HTTP connector, database connector, principal assertions, egress guard
         webhooks/       signed webhook sender
-        email/          SMTP adapter, DNS checks
+        email/          SMTP and HTTP adapters, DNS checks
+        settings/       settings fixed by the environment
         files/          local disk and S3 adapters, encryption, malware scan
       src/config/       configuration from the environment, validated at boot
       src/logging/      structured JSON logs, request IDs
@@ -188,7 +191,7 @@ escale-web-template/
   customer/             customer app: chat first, then tickets
   admin/                admin app: admin agent chat and review screens
   widget/               chat widget (script tag and iframe)
-  shared/               chat, action card, theme, translations
+  shared/               chat, action card, theme, translations, analytics
   vendor/               @escale/sdk, until npm has it
   e2e/                  end-to-end tests, from a separate origin
 ```

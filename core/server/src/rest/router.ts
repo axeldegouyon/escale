@@ -17,8 +17,6 @@ import { problemOf, problemResponse } from './problem.ts';
 import { eventStream } from './sse.ts';
 import type { ApiRequest, FileReply, Handlers } from './types.ts';
 
-/** Requests per minute from one address to the contact form. */
-const CONTACTS_PER_MINUTE = 3;
 /** A followed page connects again after this time, with a token that is still valid. */
 const FOLLOW_MS = 15 * 60_000;
 const UPLOAD_OVERHEAD_BYTES = 10_000;
@@ -115,7 +113,7 @@ export function createRouter(dependencies: Dependencies): Hono<Env> {
   };
   const limitNamed = (name: LimitName, ip: string, principal: Principal | null): void => {
     if (name === 'sign-in') return limit(`sign-in:${ip}`, config.limits.signInsPerMinute);
-    if (name === 'contact') return limit(`contact:${ip}`, CONTACTS_PER_MINUTE);
+    if (name === 'contact') return limit(`contact:${ip}`, config.limits.contactsPerMinute);
     // A visitor gets a new identity at will: only the address holds
     const known = principal && principal.kind !== 'visitor';
     limit(`message:${known ? principalKey(principal) : ip}`, config.limits.messagesPerMinute);

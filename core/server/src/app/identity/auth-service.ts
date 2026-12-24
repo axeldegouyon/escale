@@ -19,7 +19,7 @@ import type {
   UnitOfWork,
 } from '../../domain/ports/platform.ts';
 import type { ApiScope, Principal, StaffPrincipal } from '../../domain/principal.ts';
-import { base32, verifyTotp } from '../../domain/totp.ts';
+import { base32, matchTotp } from '../../domain/totp.ts';
 import type { SettingsReader } from '../admin/settings-reader.ts';
 import { auditActor, type AuditService } from '../tools/audit-service.ts';
 import { randomToken, tokenHash } from './tokens.ts';
@@ -37,11 +37,18 @@ export interface Proof {
   recoveryCode?: string | undefined;
 }
 
-const STAFF_SESSION_DAYS = 14;
-const CUSTOMER_SESSION_DAYS = 30;
-const FREE_ATTEMPTS = 5;
-const MIN_PASSWORD = 12;
+export interface AuthOptions {
+  /** Days a session lasts without being used. */
+  staffSessionDays: number;
+  customerSessionDays: number;
+  passwordMinLength: number;
+  /** Wrong proofs before an account has to wait between two tries. */
+  freeAttempts: number;
+}
+
 const DAY_MS = 86_400_000;
+/** The last use of a key is precise to the minute, which spares a write on every request. */
+const KEY_TOUCH_MS = 60_000;
 /** Time during which a second use of a refresh token is a retry, not a theft. */
 const REUSE_GRACE_MS = 10_000;
 const TOTP_CONTEXT = 'staff_users.totp_secret_encrypted';
@@ -64,10 +71,12 @@ interface Dependencies {
 /** Signs staff in, keeps the sessions of staff and customers, and checks every credential. */
 export class AuthService {
   readonly #deps: Dependencies;
+  readonly #options: AuthOptions;
   #decoyHash: Promise<string> | null = null;
 
-  constructor(dependencies: Dependencies) {
+  constructor(dependencies: Dependencies, options: AuthOptions) {
     this.#deps = dependencies;
+    this.#options = options;
   }
 
   /**
@@ -194,7 +203,7 @@ export class AuthService {
         ...outcome,
         id: newId(),
         replacedAt: null,
-        expiresAt: new Date(now.getTime() + sessionDays(outcome) * DAY_MS),
+        expiresAt: new Date(now.getTime() + this.#sessionDays(outcome) * DAY_MS),
       },
       language,
     );
@@ -221,10 +230,11 @@ export class AuthService {
     if (claims.kind === 'visitor') {
       return { kind: 'visitor', id: claims.sub, language: claims.lang };
     }
-    if (!claims.sid || !(await sessions.isFamilyOpen(claims.sid, clock.now()))) throw signInAgain();
+    if (!claims.sid) throw signInAgain();
+    const isOpen = sessions.isFamilyOpen(claims.sid, clock.now());
     if (claims.kind === 'customer') {
-      const customer = await customers.find(claims.sub);
-      if (!customer) throw signInAgain();
+      const [open, customer] = await Promise.all([isOpen, customers.find(claims.sub)]);
+      if (!open || !customer) throw signInAgain();
       return {
         kind: 'customer',
         id: customer.id,
@@ -236,8 +246,8 @@ export class AuthService {
         sessionId: claims.sid,
       };
     }
-    const user = await staff.find(claims.sub);
-    if (!user?.active) throw signInAgain();
+    const [open, user] = await Promise.all([isOpen, staff.find(claims.sub)]);
+    if (!open || !user?.active) throw signInAgain();
     return {
       kind: 'staff',
       id: user.id,
@@ -261,7 +271,9 @@ export class AuthService {
     if (!key || key.revokedAt || (key.expiresAt && key.expiresAt <= now)) {
       throw new DomainError('unauthenticated', 'The API key is not valid');
     }
-    await apiKeys.touch(key.id, now);
+    if (!key.lastUsedAt || now.getTime() - key.lastUsedAt.getTime() >= KEY_TOUCH_MS) {
+      await apiKeys.touch(key.id, now);
+    }
     const { defaultLanguage } = await settings.current();
     return {
       kind: 'api_key',
@@ -311,7 +323,7 @@ export class AuthService {
     input: { name: string; password: string; email?: string | undefined; language: string },
   ): Promise<{ tokens: Tokens; staff: StaffUser }> {
     const { oneTimeTokens, staff, hasher, tx, clock, audit } = this.#deps;
-    assertPassword(input.password);
+    this.#assertPassword(input.password);
     const passwordHash = await hasher.hash(input.password);
     const now = clock.now();
     const user = await tx.withinTx(async () => {
@@ -369,7 +381,7 @@ export class AuthService {
       if (user) await this.#recordFailure(user);
       throw invalid('currentPassword', 'The current password is not right');
     }
-    assertPassword(next);
+    this.#assertPassword(next);
     const passwordHash = await hasher.hash(next);
     const now = clock.now();
     await tx.withinTx(async () => {
@@ -387,7 +399,11 @@ export class AuthService {
     if (user?.totpEnabledAt) throw conflict('Two-factor sign-in is already on');
     const secret = randomBytes(20);
     const sealed = box.seal(secret, `${TOTP_CONTEXT}:${principal.id}`);
-    await staff.update(principal.id, { totpSecretEncrypted: sealed }, clock.now());
+    await staff.update(
+      principal.id,
+      { totpSecretEncrypted: sealed, totpLastStep: null },
+      clock.now(),
+    );
     const encoded = base32(secret);
     const issuer = encodeURIComponent((await settings.current()).instanceName);
     return {
@@ -401,9 +417,7 @@ export class AuthService {
     const { staff, tx, clock, audit } = this.#deps;
     const user = await staff.find(principal.id);
     if (!user?.totpSecretEncrypted || user.totpEnabledAt) throw conflict('No setup is in progress');
-    if (!verifyTotp(this.#totpSecret(user), code, clock.now())) {
-      throw invalid('code', 'The code is not right');
-    }
+    if (!(await this.#useTotp(user, code))) throw invalid('code', 'The code is not right');
     const codes = Array.from({ length: 10 }, () => randomBytes(8).toString('hex'));
     const now = clock.now();
     await tx.withinTx(async () => {
@@ -449,7 +463,7 @@ export class AuthService {
         familyId: id,
         signedInAt: now,
         authTime: now,
-        expiresAt: new Date(now.getTime() + sessionDays(session) * DAY_MS),
+        expiresAt: new Date(now.getTime() + this.#sessionDays(session) * DAY_MS),
         replacedAt: null,
         revokedAt: null,
       },
@@ -504,7 +518,7 @@ export class AuthService {
     await tx.withinTx(async () => {
       const current = await repository.lock(staff.id);
       const failures = (current?.failedLogins ?? 0) + 1;
-      const extra = failures - FREE_ATTEMPTS;
+      const extra = failures - this.#options.freeAttempts;
       // 1, 2, 4… minutes, one hour at most: a real person is never locked out for long
       const lockedUntil =
         extra >= 0 ? new Date(now.getTime() + Math.min(60_000 * 2 ** extra, 3_600_000)) : null;
@@ -515,26 +529,33 @@ export class AuthService {
 
   async #checkSecondFactor(staff: StaffUser, proof: Proof): Promise<boolean> {
     const now = this.#deps.clock.now();
-    if (proof.totp) return verifyTotp(this.#totpSecret(staff), proof.totp, now);
+    if (proof.totp) return this.#useTotp(staff, proof.totp);
     if (!proof.recoveryCode) return false;
     const code = proof.recoveryCode.trim().toLowerCase();
     return this.#deps.staff.useRecoveryCode(staff.id, tokenHash(code), now);
   }
 
+  /** Checks a one-time code and uses it up: someone who saw it cannot sign in with it. */
+  async #useTotp(staff: StaffUser, code: string): Promise<boolean> {
+    const now = this.#deps.clock.now();
+    const step = matchTotp(this.#totpSecret(staff), code, now);
+    return step !== null && this.#deps.staff.useTotpStep(staff.id, step, now);
+  }
+
+  #sessionDays(session: { staffId: ID | null }): number {
+    return session.staffId ? this.#options.staffSessionDays : this.#options.customerSessionDays;
+  }
+
+  /** Checks the length of a new password. @throws DomainError when it is too short. */
+  #assertPassword(password: string): void {
+    const { passwordMinLength } = this.#options;
+    if (password.length < passwordMinLength) {
+      throw invalid('password', `The password needs at least ${passwordMinLength} characters`);
+    }
+  }
+
   #totpSecret(staff: StaffUser): Buffer {
     return this.#deps.box.open(staff.totpSecretEncrypted!, `${TOTP_CONTEXT}:${staff.id}`);
-  }
-}
-
-/** Number of days a session lasts without being used. */
-function sessionDays(session: { staffId: ID | null }): number {
-  return session.staffId ? STAFF_SESSION_DAYS : CUSTOMER_SESSION_DAYS;
-}
-
-/** Checks the length of a new password. @throws DomainError when it is too short. */
-export function assertPassword(password: string): void {
-  if (password.length < MIN_PASSWORD) {
-    throw invalid('password', `The password needs at least ${MIN_PASSWORD} characters`);
   }
 }
 

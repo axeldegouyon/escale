@@ -63,6 +63,16 @@ The [architecture](../references/Architecture.md) describes the layers. A test f
 
 Whatever the agent can do goes through `ToolGateway`. Add no other way.
 
+### Add an adapter
+
+To connect another email service, storage or model API:
+
+1. Write a class in `core/server/src/infra/` that implements the interface of `core/server/src/domain/ports/`: `EmailSender`, `FileStorage`, `LLMProvider`, `MalwareScanner`, `CaptchaVerifier`.
+2. Add it to the factory next to it (`create-email-sender.ts`, `create-file-storage.ts`, `create-llm-provider.ts`), or to `composition.ts`. Nothing else knows the class.
+3. Add its variables to the schema of `core/server/src/config/config.ts`, to `.env.example` and to `compose.yaml`. A test compares the three.
+
+A value that may differ between two installations is a variable, never a constant.
+
 ## Release
 
 Escale and its Web template have separate versions.

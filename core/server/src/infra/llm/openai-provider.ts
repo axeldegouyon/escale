@@ -15,41 +15,36 @@ import {
   type LlmUsage,
   type StructuredRequest,
 } from '../../domain/ports/llm.ts';
+import { errorWrapper, type LlmClientOptions } from './llm-errors.ts';
 import { parseToolArguments } from './tool-arguments.ts';
 
-const TIMEOUT_MS = 90_000;
+/** Error of an answer whose end never came: its text must not pass for a whole one. */
+function cut(): LlmError {
+  return new LlmError('cut', 'The LLM provider stopped before the end', true);
+}
 
 /** Encodes a file as a data URL. */
 function dataUrl(file: LlmFile): string {
   return `data:${file.mediaType};base64,${file.data.toString('base64')}`;
 }
 
-/** Turns an error of the SDK into one a fallback can decide on. */
-function wrap(error: unknown): LlmError {
-  if (error instanceof LlmError) return error;
-  if (error instanceof APIUserAbortError) return new LlmError('aborted', 'Aborted', false, error);
-  if (error instanceof APIConnectionError) {
-    return new LlmError('unreachable', 'The LLM provider cannot be reached', true, error);
-  }
-  if (error instanceof APIError) {
-    const status = Number(error.status ?? 0);
-    const retryable = status === 408 || status === 409 || status === 429 || status >= 500;
-    return new LlmError(`http_${status}`, `The LLM provider answered ${status}`, retryable, error);
-  }
-  return new LlmError('failed', 'The LLM provider failed', true, error);
-}
+const wrap = errorWrapper({
+  aborted: APIUserAbortError,
+  connection: APIConnectionError,
+  api: APIError,
+});
 
 /** Any provider that speaks the Responses API or Chat Completions. */
-export class OpenAICompatibleProvider {
+export class OpenAICompatibleProvider implements LLMProvider {
   readonly #client: OpenAI;
   readonly #model: string;
   readonly #style: 'responses' | 'chat_completions';
 
-  constructor(config: LlmProviderConfig, model: string) {
+  constructor(config: LlmProviderConfig, model: string, options: LlmClientOptions) {
     this.#client = new OpenAI({
       baseURL: config.baseUrl,
       apiKey: config.apiKey ?? 'none',
-      timeout: TIMEOUT_MS,
+      timeout: options.timeoutSeconds * 1000,
       // The fallback decorator counts the tries
       maxRetries: 0,
     });
@@ -119,6 +114,7 @@ export class OpenAICompatibleProvider {
       { signal: request.context.signal },
     );
     let calls = 0;
+    let ended = false;
     for await (const event of stream) {
       if (event.type === 'response.output_text.delta') yield { type: 'text', text: event.delta };
       else if (event.type === 'response.output_item.done' && event.item.type === 'function_call') {
@@ -135,6 +131,7 @@ export class OpenAICompatibleProvider {
         const { usage, incomplete_details: details } = event.response;
         const reason =
           details?.reason === 'content_filter' ? 'refused' : details ? 'length' : 'done';
+        ended = true;
         yield {
           type: 'end',
           reason: reason === 'done' && calls > 0 ? 'tools' : reason,
@@ -144,6 +141,7 @@ export class OpenAICompatibleProvider {
         throw new LlmError('failed', 'The LLM provider failed while answering', true);
       }
     }
+    if (!ended) throw cut();
   }
 
   async *#streamCompletions(request: ChatRequest): AsyncIterable<ChatDelta> {
@@ -189,7 +187,7 @@ export class OpenAICompatibleProvider {
       }
       if (choice.finish_reason) finish = choice.finish_reason;
     }
-    if (finish === null) throw new LlmError('cut', 'The LLM provider stopped before the end', true);
+    if (finish === null) throw cut();
     // A call cut by the token limit may hold wrong arguments: it must not run
     const complete = finish !== 'length' && finish !== 'content_filter';
     const usable = complete ? calls.filter(Boolean) : [];
@@ -268,9 +266,6 @@ export class OpenAICompatibleProvider {
     };
   }
 }
-
-// The class is used through the port: this line makes the compiler check that it fits
-void ((provider: OpenAICompatibleProvider): LLMProvider => provider);
 
 /** Parses the JSON of a structured answer. */
 function parseStructured(text: string): unknown {

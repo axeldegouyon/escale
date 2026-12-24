@@ -2,7 +2,7 @@ import type { WebhookEventName } from '../events.ts';
 import type { ID } from '../ids.ts';
 import type { Language } from '../language.ts';
 import type { Page, PageRequest } from '../page.ts';
-import type { EmailDnsCheck, EmailSettings } from '../settings.ts';
+import type { EmailDnsCheck } from '../settings.ts';
 
 export const EMAIL_KINDS = [
   'ticket_reply',
@@ -63,7 +63,11 @@ export interface EmailRepository {
   countContacts(email: string, since: Date): Promise<number>;
 }
 
+/** An email ready to leave, whatever carries it. */
 export interface OutgoingEmail {
+  /** Same for every try, so that a service can tell a retry from a second email. */
+  id: ID;
+  from: { name: string; address: string };
   to: string;
   replyTo?: string;
   subject: string;
@@ -71,13 +75,14 @@ export interface OutgoingEmail {
   html: string;
 }
 
+/** What carries the emails: an SMTP server, or any service behind an adapter. */
 export interface EmailSender {
   /**
-   * Sends one email from the no-reply address.
-   * @returns the ID the mail server gave it.
-   * @throws Error when no server is set or it refuses the email.
+   * Sends one email.
+   * @returns the ID it was given on the way.
+   * @throws Error when nothing is set to send it, or when it is refused.
    */
-  send(settings: EmailSettings, email: OutgoingEmail): Promise<string>;
+  send(email: OutgoingEmail): Promise<string>;
 }
 
 export interface EmailDnsChecker {

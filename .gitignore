@@ -33,7 +33,8 @@ Thumbs.db
 desktop.ini
 
 # AI agent settings
-# (the devlog is versioned)
+# (the devlog and the to-do list are versioned)
 .claude/
 .agent/*
 !.agent/devlog.md
+!.agent/to-do.md

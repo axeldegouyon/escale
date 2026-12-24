@@ -1982,6 +1982,8 @@ export interface components {
       hasLogo: boolean;
     };
     PublicConfig: {
+      /** @description Shortest password of a member of the team. */
+      passwordMinLength: number;
       apiVersion: string;
       instanceName: string;
       defaultLanguage: string;
@@ -3080,6 +3082,11 @@ export interface components {
       captchaProvider: 'none' | 'turnstile' | 'hcaptcha' | 'recaptcha';
       captchaSiteKey: string | null;
       hasCaptchaSecret: boolean;
+      managedFields: components['schemas']['ManagedFields'];
+    };
+    /** @description Fields that the environment of the server sets, with the name of the variable. They cannot be changed here. */
+    ManagedFields: {
+      [key: string]: string;
     };
     GeneralSettingsInput: {
       instanceName?: string;
@@ -3116,6 +3123,11 @@ export interface components {
       }[];
     };
     EmailSettings: {
+      /**
+       * @description What carries the emails, chosen in the environment of the server
+       * @enum {string}
+       */
+      driver: 'smtp' | 'http';
       fromAddress: string | null;
       fromName: string | null;
       smtpHost: string | null;
@@ -3127,6 +3139,7 @@ export interface components {
       dnsCheck: components['schemas']['DnsCheck'] | null;
       /** Format: date-time */
       dnsCheckedAt: Date | string | null;
+      managedFields: components['schemas']['ManagedFields'];
     };
     EmailSettingsInput: {
       /** Format: email */
@@ -3159,6 +3172,7 @@ export interface components {
       tokenIssuer: string | null;
       tokenAudience: string | null;
       customerAttributes: components['schemas']['AttributeRule'][];
+      managedFields: components['schemas']['ManagedFields'];
     };
     HostSettingsInput: {
       /** @enum {string} */

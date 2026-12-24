@@ -44,6 +44,8 @@ export class JobRunner {
     const job = await this.#store.claim([...this.#handlers.keys()], LEASE_SECONDS);
     if (!job) return false;
     const started = performance.now();
+    // Without this, another instance would take a long job while it still runs here
+    const heartbeat = setInterval(() => void this.#extend(job), (LEASE_SECONDS * 1000) / 3);
     try {
       await this.#handlers.get(job.kind)!.handle(job);
       await this.#store.complete(job.id);
@@ -63,8 +65,22 @@ export class JobRunner {
         attempts: job.attempts,
         reason: reason.slice(0, 300),
       });
+    } finally {
+      clearInterval(heartbeat);
     }
     return true;
+  }
+
+  /** Keeps the lease of a job that still runs. A failure is only logged: the next beat retries. */
+  async #extend(job: Job): Promise<void> {
+    try {
+      await this.#store.extend(job.id, LEASE_SECONDS);
+    } catch (error) {
+      this.#logger.warn('job lease not extended', {
+        jobId: job.id,
+        reason: error instanceof Error ? error.message : 'unknown error',
+      });
+    }
   }
 
   async #work(): Promise<void> {

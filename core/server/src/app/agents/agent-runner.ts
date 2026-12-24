@@ -7,7 +7,7 @@ import {
   LlmError,
   type LlmFile,
   type LlmMessage,
-  type LLMProvider,
+  type ChatModel,
   type LlmTool,
   type LlmToolCall,
 } from '../../domain/ports/llm.ts';
@@ -28,8 +28,6 @@ import {
 } from './guard-pipeline.ts';
 import { fixedText } from './texts.ts';
 
-const MAX_OUTPUT_TOKENS = 16_000;
-const CALL_TIMEOUT_MS = 120_000;
 const PARALLEL_READS = 4;
 /** Same call with the same arguments: at the third, the agent is going around in circles. */
 const REPEATED_CALLS = 3;
@@ -44,7 +42,7 @@ export interface RunInput {
   principal: Principal;
   profile: AgentProfile;
   /** Provider of the agent task, already wrapped with metering and fallback. */
-  provider: LLMProvider;
+  provider: ChatModel;
   systemPrompt: string;
   procedure: { procedure: Procedure; step: number } | null;
   /** Files of the last message, when the administrator lets the model read them. */
@@ -62,6 +60,13 @@ export interface RunEnd {
   stop: 'answered' | 'paused' | 'limit' | 'stuck' | 'failed';
 }
 
+export interface AgentRunnerOptions {
+  /** Longest answer of the model, its reasoning included. */
+  maxOutputTokens: number;
+  /** Longest time one call to the model may take. */
+  callTimeoutSeconds: number;
+}
+
 interface Dependencies {
   gateway: ToolGateway;
   context: ContextBuilder;
@@ -72,9 +77,11 @@ interface Dependencies {
 /** The loop of every agent: ask the model, call its tools through the gateway, and answer. */
 export class AgentRunner {
   readonly #deps: Dependencies;
+  readonly #options: AgentRunnerOptions;
 
-  constructor(dependencies: Dependencies) {
+  constructor(dependencies: Dependencies, options: AgentRunnerOptions) {
     this.#deps = dependencies;
+    this.#options = options;
   }
 
   /**
@@ -206,7 +213,7 @@ export class AgentRunner {
   /** Calls the model once and streams its text, sentence by sentence, through the guard. */
   async *#ask(
     input: {
-      provider: LLMProvider;
+      provider: ChatModel;
       principal: Principal;
       systemPrompt: string;
       messages: LlmMessage[];
@@ -236,12 +243,12 @@ export class AgentRunner {
       text += sentence;
       return { type: 'text', messageId, text: sentence };
     };
-    const timeout = AbortSignal.timeout(CALL_TIMEOUT_MS);
+    const timeout = AbortSignal.timeout(this.#options.callTimeoutSeconds * 1000);
     for await (const delta of input.provider.chatStream({
       system: input.systemPrompt,
       messages: input.messages,
       tools: input.tools,
-      maxTokens: MAX_OUTPUT_TOKENS,
+      maxTokens: this.#options.maxOutputTokens,
       context: {
         // Tests are paid for too: they get their own line in the usage
         principalKind: input.isTest ? 'simulation' : input.principal.kind,

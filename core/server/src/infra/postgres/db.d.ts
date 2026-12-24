@@ -505,6 +505,7 @@ export interface StaffUsers {
   passwordHash: string | null;
   role: import('../../domain/principal.ts').Role;
   totpEnabledAt: Timestamp | null;
+  totpLastStep: number | null;
   totpSecretEncrypted: Buffer | null;
   updatedAt: Timestamp;
 }

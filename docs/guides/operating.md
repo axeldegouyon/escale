@@ -12,9 +12,54 @@ The Core applies its database migrations when it starts. Its role owns its datab
 
 ## Configuration
 
-`.env.example` lists every variable. Any `NAME` can also be given as `NAME_FILE`, the path of a file that holds the value, such as a Docker secret in `/run/secrets`. The Core refuses to start when a value is missing or wrong, and names the variable.
+`.env.example` lists every variable with its default, by theme. Docker Compose reads `.env` and gives them to the services. Any `NAME` of the Core can also be given as `NAME_FILE`, the path of a file that holds the value, such as a Docker secret in `/run/secrets`. The Core refuses to start when a value is missing or wrong, and names the variable.
 
-Everything else (email, models, theme, privacy, budget) is in the settings of the admin app.
+There are two kinds:
+
+- **Of the server**, such as the limits, the length of the sessions or how long details are kept. Only a variable changes them, at the next start.
+- **Of the store**, such as its name, languages, sender, SMTP server, CAPTCHA or deadlines. An administrator changes them in the admin app at any time. A variable set for one of them wins: the admin app then shows the field as fixed, with the name of the variable, and the API refuses to change it. Remove the variable, and the value of the admin app applies again.
+
+The models, the look, the agents, the tools and the team are in the admin app only.
+
+What the code keeps for itself is what another value would break: formats, algorithms, protection floors and the pace of the internal work. A password has 12 characters at least, for example, and `ESCALE_PASSWORD_MIN_LENGTH` only raises that.
+
+## Connect your own services
+
+| Need | Included | To use something else |
+|---|---|---|
+| Emails | Any SMTP server | `ESCALE_EMAIL_DRIVER=http` hands each email to a service of yours |
+| Analytics | [Umami](https://umami.is) | `ESCALE_ANALYTICS_DRIVER=http` sends the events to a service of yours |
+| Models | OpenAI-compatible and Anthropic-compatible APIs | An address in **Settings → Models** |
+| Files | A folder, or an S3-compatible bucket | |
+| CAPTCHA | Turnstile, hCaptcha, reCAPTCHA | |
+| Malware scan | ClamAV | |
+
+Behind each one there is an interface in `core/server/src/domain/ports`, or `Analytics` in the Web template. For a system that no line covers, write a class that implements it and add it to its factory: see [Development](development.md#add-an-adapter).
+
+### Emails through a service of yours
+
+With `ESCALE_EMAIL_DRIVER=http`, Escale sends a `POST` to `ESCALE_EMAIL_HTTP_URL` for each email:
+
+```json
+{
+  "id": "0197c2b4-…",
+  "from": { "name": "My store", "address": "help@example.com" },
+  "to": "customer@example.com",
+  "subject": "…",
+  "text": "…",
+  "html": "…"
+}
+```
+
+- `escale-signature` signs the body with `ESCALE_EMAIL_HTTP_SECRET`, in the way of the [webhooks](host-integration.md#receive-webhooks). Refuse a request without a valid one.
+- Any 2xx answer means the email is accepted. Its `id`, when the JSON answer has one, is kept in the email log.
+- Any other answer, or none within 15 seconds, is tried again later with the same `id`, also in the `idempotency-key` header: do not send it twice.
+
+### Analytics
+
+`ESCALE_ANALYTICS_DRIVER`, `ESCALE_ANALYTICS_URL` and `ESCALE_ANALYTICS_WEBSITE_ID` belong to the `web` service. For Umami, the address is `https://<your Umami>/api/send`, and the ID is the one of the website there. The customer app and the widget send their page views and a few events, without cookies, names, messages or ticket IDs. The [guide of the Web template](https://github.com/axeldegouyon/escale-web-template/blob/main/docs/development.md#analytics) lists them.
+
+What the agents do for the customers is in the reports of the admin app, whatever the analytics.
 
 ## HTTPS and the reverse proxy
 
@@ -101,8 +146,8 @@ Sessions stay open. An action that waited for a confirmation during the change h
 
 ## Personal data
 
-- **Settings → Privacy** sets how long tickets are kept (24 months by default). A job deletes what is older every night at 03:00 UTC.
-- A customer's data can be exported or erased from the admin app, or by your app with a key that has the `privacy:manage` scope. The archive of an export is deleted after seven days.
+- **Settings → Privacy** sets how long tickets are kept (24 months by default). A job deletes what is older every night, at 03:00 UTC unless `ESCALE_NIGHT_HOUR` says otherwise.
+- A customer's data can be exported or erased from the admin app, or by your app with a key that has the `privacy:manage` scope. The archive of an export is deleted after seven days (`ESCALE_EXPORT_DAYS`).
 - Keys, tokens, card numbers and bank accounts are removed from what the models receive. The names, emails and orders a conversation is about are sent: check the agreement with your model provider.
 
 ## Escale does not

@@ -15,7 +15,6 @@ import {
 
 /** Tools an agent keeps in every step of a procedure, so a person always stays within reach. */
 const ALWAYS_ALLOWED = new Set(['request_handover', 'contact_support']);
-const CALLS_PER_PRINCIPAL = 120;
 
 /** Tells whether a principal may see a tool at all. */
 export function isVisible(
@@ -85,9 +84,12 @@ export class SchemaPolicy implements ToolPolicy {
 export class LimitPolicy implements ToolPolicy {
   readonly name = 'limit';
   readonly #limiter: RateLimiter;
+  readonly #callsPerMinute: number;
 
-  constructor(limiter: RateLimiter) {
+  /** @param callsPerMinute calls one person may make, all tools together. */
+  constructor(limiter: RateLimiter, callsPerMinute: number) {
     this.#limiter = limiter;
+    this.#callsPerMinute = callsPerMinute;
   }
 
   before(call: ToolCallContext): PolicyVerdict {
@@ -97,7 +99,7 @@ export class LimitPolicy implements ToolPolicy {
       this.#limiter.take(
         `tool:${call.definition.toolId}:${who}`,
         call.definition.rateLimitPerMinute,
-      ) || this.#limiter.take(`tools:${who}`, CALLS_PER_PRINCIPAL);
+      ) || this.#limiter.take(`tools:${who}`, this.#callsPerMinute);
     return wait === 0 ? CONTINUE : refuse(`Too many calls: try again in ${wait} seconds`);
   }
 }

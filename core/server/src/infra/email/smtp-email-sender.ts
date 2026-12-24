@@ -1,21 +1,24 @@
 import { createTransport } from 'nodemailer';
 import type { EmailSender, OutgoingEmail } from '../../domain/ports/communication.ts';
+import type { SettingsRepository } from '../../domain/ports/admin.ts';
 import type { SecretBox } from '../../domain/ports/platform.ts';
-import type { EmailSettings } from '../../domain/settings.ts';
 
 const TIMEOUT_MS = 15_000;
 
 /** Sends emails through the SMTP server of the settings. */
 export class SmtpEmailSender implements EmailSender {
+  readonly #settings: Pick<SettingsRepository, 'email'>;
   readonly #box: SecretBox;
 
-  constructor(box: SecretBox) {
+  constructor(settings: Pick<SettingsRepository, 'email'>, box: SecretBox) {
+    this.#settings = settings;
     this.#box = box;
   }
 
-  async send(settings: EmailSettings, email: OutgoingEmail): Promise<string> {
-    const { smtpHost, smtpPort, smtpTls, smtpUsername, smtpPasswordEncrypted } = settings;
-    if (!smtpHost || !settings.fromAddress) throw new Error('No email server is set');
+  async send(email: OutgoingEmail): Promise<string> {
+    const { smtpHost, smtpPort, smtpTls, smtpUsername, smtpPasswordEncrypted } =
+      await this.#settings.email();
+    if (!smtpHost) throw new Error('No email server is set');
     const transport = createTransport({
       host: smtpHost,
       port: smtpPort ?? (smtpTls === 'tls' ? 465 : 587),
@@ -43,7 +46,9 @@ export class SmtpEmailSender implements EmailSender {
     });
     try {
       const result = await transport.sendMail({
-        from: { name: settings.fromName ?? '', address: settings.fromAddress },
+        // The same ID for every try lets the servers on the way drop a second copy
+        messageId: `<${email.id}@${email.from.address.split('@').at(-1)!}>`,
+        from: email.from,
         to: { name: '', address: email.to },
         ...(email.replyTo ? { replyTo: { name: '', address: email.replyTo } } : {}),
         subject: email.subject,

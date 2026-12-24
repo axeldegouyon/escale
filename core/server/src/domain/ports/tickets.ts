@@ -16,6 +16,8 @@ export interface TicketFilter {
   tab?: InboxTab | undefined;
   customerId?: ID | undefined;
   status?: TicketStatus | undefined;
+  /** False leaves out the closed tickets, which nobody can answer any more. */
+  isOver?: boolean | undefined;
   /** An ID, or `null` for the tickets nobody has taken. */
   assigneeId?: ID | null | undefined;
   categoryId?: ID | undefined;
@@ -73,7 +75,9 @@ export interface TicketRepository {
 
   messages(ticketId: ID, visibility: 'public' | 'all'): Promise<TicketMessage[]>;
   findMessage(id: ID): Promise<TicketMessage | null>;
-  insertMessage(message: Omit<TicketMessage, 'authorName'>): Promise<void>;
+  /** Date of the last public message a person or the agent wrote, Escale's own ones left out. */
+  lastReplyAt(ticketId: ID): Promise<Date | null>;
+  insertMessages(messages: Omit<TicketMessage, 'authorName'>[]): Promise<void>;
   updateMessage(id: ID, changes: Partial<TicketMessage>): Promise<void>;
   deleteMessage(id: ID): Promise<void>;
   events(ticketId: ID): Promise<TicketEvent[]>;
@@ -82,7 +86,8 @@ export interface TicketRepository {
   moveContent(from: ID, to: ID): Promise<void>;
 
   runs(ticketId: ID): Promise<AgentRunSummary[]>;
-  saveRun(ticketId: ID, run: AgentRunSummary): Promise<void>;
+  /** Stores the runs of a conversation, or updates the ones already stored. */
+  saveRuns(ticketId: ID, runs: readonly AgentRunSummary[]): Promise<void>;
   findRunTicket(runId: ID): Promise<ID | null>;
 
   categories(): Promise<TicketCategory[]>;
@@ -94,7 +99,10 @@ export interface TicketRepository {
   saveReply(reply: SavedReply, staffId: ID | null): Promise<void>;
   deleteReply(id: ID): Promise<boolean>;
 
-  /** Stores a rating, or replaces the one given before on the same answer or ticket. */
+  /**
+   * Stores a rating, or replaces the one given before on the same answer or ticket.
+   * @returns true when nobody had rated it yet.
+   */
   saveRating(rating: {
     id: ID;
     customerId: ID;
@@ -103,6 +111,6 @@ export interface TicketRepository {
     helpful: boolean;
     comment: string | null;
     createdAt: Date;
-  }): Promise<void>;
+  }): Promise<boolean>;
   rating(ticketId: ID): Promise<{ helpful: boolean; comment: string | null } | null>;
 }

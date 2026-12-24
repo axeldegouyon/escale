@@ -13,7 +13,6 @@ export interface SqlQuery {
   values: unknown[];
 }
 
-export const MAX_ROWS = 100;
 const DEFAULT_ROWS = 20;
 const TEXT_TYPES = /^(text|character varying|character|citext|name)/;
 const ORDERED_TYPES = /^(smallint|integer|bigint|numeric|real|double|date|timestamp|time)/;
@@ -73,8 +72,11 @@ export class SqlBuilder {
     return [...new Set([...this.#table.primaryKey, ...columns])];
   }
 
-  /** Selects the rows that match the filters, within the scope of the principal. */
-  select(filters: Record<string, unknown>, limit = DEFAULT_ROWS): SqlQuery {
+  /**
+   * Selects the rows that match the filters, within the scope of the principal.
+   * @param maxRows most rows the installation lets a search return, whatever its limit.
+   */
+  select(filters: Record<string, unknown>, maxRows: number, limit = DEFAULT_ROWS): SqlQuery {
     const values: unknown[] = [];
     const conditions = [this.#scope('t', values), ...this.#filters(filters, values)];
     const order = this.#table.primaryKey.map((column) => `t.${quote(column)} DESC`).join(', ');
@@ -83,7 +85,7 @@ export class SqlBuilder {
         `SELECT ${this.#columns(this.readable())} FROM ${quote(this.#table.name)} t` +
         ` WHERE ${conditions.join(' AND ')}` +
         (order === '' ? '' : ` ORDER BY ${order}`) +
-        ` LIMIT ${Math.min(Math.max(1, Math.trunc(limit)), MAX_ROWS)}`,
+        ` LIMIT ${Math.min(Math.max(1, Math.trunc(limit)), maxRows)}`,
       values,
     };
   }

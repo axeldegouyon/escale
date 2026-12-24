@@ -67,9 +67,8 @@ export class PgDataPolicyRepository implements DataPolicyRepository {
       .where('connectorId', '=', connectorId)
       .orderBy('version', 'desc')
       .execute();
-    return Promise.all(
-      rows.map(async (row) => ({ ...row, resources: await this.#resources(row.id) })),
-    );
+    const resources = await this.#resources(rows.map((row) => row.id));
+    return rows.map((row) => ({ ...row, resources: resources.get(row.id) ?? [] }));
   }
 
   async find(id: ID): Promise<DataPolicy | null> {
@@ -78,7 +77,7 @@ export class PgDataPolicyRepository implements DataPolicyRepository {
       .selectAll()
       .where('id', '=', id)
       .executeTakeFirst();
-    return row ? { ...row, resources: await this.#resources(id) } : null;
+    return row ? { ...row, resources: (await this.#resources([id])).get(id) ?? [] } : null;
   }
 
   async findResource(id: ID): Promise<{ policy: DataPolicy; resource: DataResource } | null> {
@@ -164,14 +163,20 @@ export class PgDataPolicyRepository implements DataPolicyRepository {
       .execute();
   }
 
-  async #resources(policyId: ID): Promise<DataResource[]> {
+  /** Reads the resources of policies, by the ID of their policy. */
+  async #resources(policyIds: ID[]): Promise<Map<ID, DataResource[]>> {
+    if (policyIds.length === 0) return new Map();
     const rows = await this.#database.db
       .selectFrom('dataResources')
       .selectAll()
-      .where('policyId', '=', policyId)
+      .where('policyId', 'in', policyIds)
       .orderBy('label')
       .execute();
-    return rows.map(({ policyId: _policyId, ...resource }) => resource);
+    const byPolicy = new Map<ID, DataResource[]>();
+    for (const { policyId, ...resource } of rows) {
+      byPolicy.set(policyId, [...(byPolicy.get(policyId) ?? []), resource]);
+    }
+    return byPolicy;
   }
 }
 

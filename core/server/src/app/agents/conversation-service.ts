@@ -15,7 +15,7 @@ import { newId, type ID } from '../../domain/ids.ts';
 import { supportedLanguage } from '../../domain/language.ts';
 import type { ProfileRepository } from '../../domain/ports/agents.ts';
 import type { CounterRepository } from '../../domain/ports/admin.ts';
-import type { Clock, EventPublisher, SecretBox } from '../../domain/ports/platform.ts';
+import type { Clock, EventPublisher, SecretBox, UnitOfWork } from '../../domain/ports/platform.ts';
 import type { TicketRepository } from '../../domain/ports/tickets.ts';
 import {
   audienceOf,
@@ -57,6 +57,11 @@ export interface ConversationInfo {
 export type TurnEvent =
   AgentEvent | { type: 'state'; state: string; conversation: ConversationInfo } | { type: 'done' };
 
+export interface ConversationOptions {
+  /** Messages a conversation keeps: the oldest ones are dropped past this number. */
+  maxMessages: number;
+}
+
 interface Dependencies {
   agents: AgentService;
   gateway: ToolGateway;
@@ -71,6 +76,7 @@ interface Dependencies {
   counters: CounterRepository;
   events: EventPublisher;
   box: SecretBox;
+  tx: UnitOfWork;
   clock: Clock;
 }
 
@@ -80,9 +86,11 @@ interface Dependencies {
  */
 export class ConversationService {
   readonly #deps: Dependencies;
+  readonly #options: ConversationOptions;
 
-  constructor(dependencies: Dependencies) {
+  constructor(dependencies: Dependencies, options: ConversationOptions) {
     this.#deps = dependencies;
+    this.#options = options;
   }
 
   /**
@@ -278,17 +286,20 @@ export class ConversationService {
   ): Promise<void> {
     const conversation = this.#open(customer, state);
     if (!hasAnswer(conversation, messageId)) throw notFound('Message');
-    const { ticketRows, counters, clock } = this.#deps;
-    await ticketRows.saveRating({
-      id: newId(),
-      customerId: customer.id,
-      messageId,
-      ticketId: null,
-      helpful: input.helpful,
-      comment: input.comment ?? null,
-      createdAt: clock.now(),
+    const { ticketRows, counters, tx, clock } = this.#deps;
+    await tx.withinTx(async () => {
+      const isNew = await ticketRows.saveRating({
+        id: newId(),
+        customerId: customer.id,
+        messageId,
+        ticketId: null,
+        helpful: input.helpful,
+        comment: input.comment ?? null,
+        createdAt: clock.now(),
+      });
+      if (!isNew) return;
+      await counters.add('ratings', `answer:${input.helpful ? 'helpful' : 'not_helpful'}`);
     });
-    await counters.add('ratings', `answer:${input.helpful ? 'helpful' : 'not_helpful'}`);
   }
 
   /** Runs the agent, stores the turn on the ticket if there is one, and gives the new state. */
@@ -422,7 +433,7 @@ export class ConversationService {
     conversation: Conversation,
   ): Promise<{ state: string; conversation: ConversationInfo }> {
     const { box, clock, profiles, settings } = this.#deps;
-    compact(conversation);
+    compact(conversation, this.#options.maxMessages);
     const { conversationAutocloseHours } = await settings.current();
     const hours = Math.min(conversationAutocloseHours, CONVERSATION_TTL_HOURS);
     conversation.expiresAt = clock.now().getTime() + hours * 3_600_000;

@@ -10,6 +10,7 @@ import type {
   EmailMessage,
   EmailRepository,
   EmailSender,
+  OutgoingEmail,
 } from '../../domain/ports/communication.ts';
 import type {
   CustomerRepository,
@@ -29,17 +30,21 @@ import { ticketLabel } from '../../domain/ticket.ts';
 import type { JobHandler } from '../jobs/job-runner.ts';
 import { renderEmail, type EmailContent } from './email-templates.ts';
 
-/** Replies of a ticket within this time share one email. */
-const GROUPING_MS = 2 * 60_000;
-const TOOL_EMAILS_PER_HOUR = 3;
-const CONTACTS_PER_HOUR = 3;
+export interface NotificationOptions {
+  /** Replies of a ticket within this time share one email. */
+  groupingMinutes: number;
+  /** Emails the agents may send to one person. */
+  toolEmailsPerHour: number;
+  /** Messages one address may leave with the contact form. */
+  contactsPerHour: number;
+}
 
 type Recipient = { customerId: ID } | { staffId: ID };
 
 interface Dependencies {
   emails: EmailRepository;
   sender: EmailSender;
-  settings: SettingsRepository;
+  settings: Pick<SettingsRepository, 'general' | 'email'>;
   staff: StaffRepository;
   customers: CustomerRepository;
   tickets: TicketRepository;
@@ -53,9 +58,11 @@ interface Dependencies {
 /** Tells people by email that something waits for them, and keeps the log of what was sent. */
 export class NotificationService implements JobHandler {
   readonly #deps: Dependencies;
+  readonly #options: NotificationOptions;
 
-  constructor(dependencies: Dependencies) {
+  constructor(dependencies: Dependencies, options: NotificationOptions) {
     this.#deps = dependencies;
+    this.#options = options;
   }
 
   async handle(job: Job): Promise<void> {
@@ -86,7 +93,7 @@ export class NotificationService implements JobHandler {
     }
     const now = clock.now();
     const since = new Date(now.getTime() - 3_600_000);
-    if ((await emails.countContacts(address, since)) >= CONTACTS_PER_HOUR) {
+    if ((await emails.countContacts(address, since)) >= this.#options.contactsPerHour) {
       throw new DomainError('rate_limited', 'Too many messages: try again later', {
         retryAfter: 3_600,
       });
@@ -113,25 +120,23 @@ export class NotificationService implements JobHandler {
     const { emails, settings, clock, logger } = this.#deps;
     const now = clock.now();
     const since = new Date(now.getTime() - 3_600_000);
-    if ((await emails.countFromTool(to, since)) >= TOOL_EMAILS_PER_HOUR) {
-      throw new DomainError('rate_limited', 'This person already got 3 emails in the last hour', {
-        retryAfter: 3_600,
-      });
+    const limit = this.#options.toolEmailsPerHour;
+    if ((await emails.countFromTool(to, since)) >= limit) {
+      throw new DomainError(
+        'rate_limited',
+        `This person already got ${limit} emails in the last hour`,
+        { retryAfter: 3_600 },
+      );
     }
     const recipient = await this.#recipient(to);
     if (!recipient) throw conflict('This person has no email address');
     const id = newId();
     await emails.insert(this.#row(id, 'tool', to, recipient.language, { ticketId }));
     const { instanceName } = await settings.general();
+    let providerMessageId: string;
     try {
       const content = renderEmail('tool', recipient.language, { instanceName, subject, body });
-      const providerMessageId = await this.#deps.sender.send(await settings.email(), {
-        ...content,
-        to: recipient.address,
-      });
-      const sentAt = clock.now();
-      await emails.update(id, { status: 'sent', attempts: 1, providerMessageId, sentAt });
-      await this.#announce(id, ticketId);
+      providerMessageId = await this.#deliver(id, recipient.address, content);
     } catch (error) {
       logger.warn('email not sent', { emailId: id, reason: reasonOf(error) });
       const failedAt = clock.now();
@@ -143,17 +148,22 @@ export class NotificationService implements JobHandler {
       });
       throw new DomainError('unavailable', 'The email could not be sent');
     }
+    try {
+      await this.#markSent({ id, ticketId, contactRequestId: null }, 1, providerMessageId);
+    } catch (error) {
+      // The email has left: saying that it failed would only make someone send it again
+      logger.error('sent email not recorded', { emailId: id, reason: reasonOf(error) });
+    }
   }
 
   /** Sends a test email to a staff member with the saved settings. */
   async sendTest(principal: StaffPrincipal): Promise<void> {
-    const { sender, settings } = this.#deps;
-    const { instanceName } = await settings.general();
+    const { instanceName } = await this.#deps.settings.general();
     const content = renderEmail('test', principal.language, { instanceName });
     try {
-      await sender.send(await settings.email(), { ...content, to: principal.email });
+      await this.#deliver(newId(), principal.email, content);
     } catch (error) {
-      throw new DomainError('unavailable', `The email server refused: ${reasonOf(error)}`);
+      throw new DomainError('unavailable', `The email could not be sent: ${reasonOf(error)}`);
     }
   }
 
@@ -180,7 +190,7 @@ export class NotificationService implements JobHandler {
         await jobs.enqueue({
           kind: 'email.ticket_reply',
           payload: { ticketId: ticket.id },
-          runAt: new Date(clock.now().getTime() + GROUPING_MS),
+          runAt: new Date(clock.now().getTime() + this.#options.groupingMinutes * 60_000),
           dedupeKey: `reply:${ticket.id}`,
         });
         return;
@@ -268,29 +278,23 @@ export class NotificationService implements JobHandler {
 
   /** Writes and sends one email of the log. The job queue retries a failure. */
   async #send(job: Job): Promise<void> {
-    const { emails, sender, settings, clock } = this.#deps;
+    const { emails, clock } = this.#deps;
     const email = await emails.find(job.payload['emailId'] as ID);
     if (email?.status !== 'queued') return;
     const to = email.recipientCustomerId
       ? { customerId: email.recipientCustomerId }
       : { staffId: email.recipientStaffId! };
+    let providerMessageId: string;
     try {
       const recipient = await this.#recipient(to);
       if (!recipient) throw new Error('The recipient has no email address');
       const content = await this.#content(email);
-      const providerMessageId = await sender.send(await settings.email(), {
-        ...renderEmail(email.kind, email.language, content),
-        to: recipient.address,
-        ...(email.kind === 'contact' && content.from ? { replyTo: content.from } : {}),
-      });
-      await emails.update(email.id, {
-        status: 'sent',
-        attempts: job.attempts,
-        providerMessageId,
-        sentAt: clock.now(),
-      });
-      await this.#announce(email.id, email.ticketId);
-      if (email.contactRequestId) await emails.deleteDeliveredContact(email.contactRequestId);
+      providerMessageId = await this.#deliver(
+        email.id,
+        recipient.address,
+        renderEmail(email.kind, email.language, content),
+        email.kind === 'contact' ? content.from : undefined,
+      );
     } catch (error) {
       const last = job.attempts >= job.maxAttempts;
       await emails.update(email.id, {
@@ -300,14 +304,42 @@ export class NotificationService implements JobHandler {
       });
       throw error;
     }
+    await this.#markSent(email, job.attempts, providerMessageId);
   }
 
-  /** Tells the host app that an email left. */
-  async #announce(emailId: ID, ticketId: ID | null): Promise<void> {
-    const data = { emailId, status: 'sent', ...(ticketId ? { ticketId } : {}) };
-    await this.#deps.events.publish([
-      { name: 'email.sent', occurredAt: this.#deps.clock.now(), data },
-    ]);
+  /** Hands an email to what carries it, from the address of the settings. */
+  async #deliver(
+    id: ID,
+    to: string,
+    content: Pick<OutgoingEmail, 'subject' | 'text' | 'html'>,
+    replyTo?: string,
+  ): Promise<string> {
+    const { fromAddress, fromName } = await this.#deps.settings.email();
+    if (!fromAddress) throw new Error('No sender address is set');
+    return this.#deps.sender.send({
+      ...content,
+      id,
+      from: { name: fromName ?? '', address: fromAddress },
+      to,
+      ...(replyTo ? { replyTo } : {}),
+    });
+  }
+
+  /** Records that an email left, tells the host app, and drops the message it carried. */
+  async #markSent(
+    email: Pick<EmailMessage, 'id' | 'ticketId' | 'contactRequestId'>,
+    attempts: number,
+    providerMessageId: string,
+  ): Promise<void> {
+    const { emails, events, tx, clock } = this.#deps;
+    const { id: emailId, ticketId, contactRequestId } = email;
+    const sentAt = clock.now();
+    await tx.withinTx(async () => {
+      await emails.update(emailId, { status: 'sent', attempts, providerMessageId, sentAt });
+      const data = { emailId, status: 'sent', ...(ticketId ? { ticketId } : {}) };
+      await events.publish([{ name: 'email.sent', occurredAt: sentAt, data }]);
+      if (contactRequestId) await emails.deleteDeliveredContact(contactRequestId);
+    });
   }
 
   async #content(email: EmailMessage): Promise<EmailContent> {

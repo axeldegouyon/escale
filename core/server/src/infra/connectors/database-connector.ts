@@ -13,12 +13,19 @@ import {
   type ToolConnector,
   type ToolConnectorConfig,
 } from '../../domain/ports/tools.ts';
-import { bindNamedParameters, MAX_ROWS, SqlBuilder, type SqlQuery } from './sql-builder.ts';
+import { bindNamedParameters, SqlBuilder, type SqlQuery } from './sql-builder.ts';
 
-const STATEMENT_TIMEOUT_MS = 3_000;
-const POOL_SIZE = 5;
 /** Errors of PostgreSQL that mean the host's schema is not the one of the policy. */
 const SCHEMA_ERRORS = new Set(['42P01', '42703', '42883', '42804', '3F000']);
+
+export interface HostDatabaseOptions {
+  /** Longest time a statement may run on the host database. */
+  timeoutSeconds: number;
+  /** Connections of this instance, for each connector and each role. */
+  poolSize: number;
+  /** Most rows a tool gives back. */
+  maxRows: number;
+}
 
 type Row = Record<string, unknown>;
 
@@ -53,6 +60,7 @@ export class DatabaseConnector implements ToolConnector {
   readonly #policies: DataPolicyRepository;
   readonly #box: SecretBox;
   readonly #logger: Logger;
+  readonly #options: HostDatabaseOptions;
   readonly #pools = new Map<string, { version: number; pool: pg.Pool }>();
 
   constructor(
@@ -60,11 +68,13 @@ export class DatabaseConnector implements ToolConnector {
     policies: DataPolicyRepository,
     box: SecretBox,
     logger: Logger,
+    options: HostDatabaseOptions,
   ) {
     this.#connectors = connectors;
     this.#policies = policies;
     this.#box = box;
     this.#logger = logger;
+    this.#options = options;
   }
 
   async invoke(call: ConnectorCall): Promise<ConnectorResult> {
@@ -73,12 +83,16 @@ export class DatabaseConnector implements ToolConnector {
     if (operation === 'query') {
       const query = bindNamedParameters(call.definition.sqlText ?? '', call.args);
       const rows = await this.#transaction(connector, 'read', call, (client) => run(client, query));
-      return done({ rows: rows.slice(0, MAX_ROWS) });
+      return done({ rows: rows.slice(0, this.#options.maxRows) });
     }
     const { builder, resource } = await this.#builder(call);
     if (operation === 'find') {
       const { limit, ...filters } = call.args;
-      const query = builder.select(filters, typeof limit === 'number' ? limit : undefined);
+      const query = builder.select(
+        filters,
+        this.#options.maxRows,
+        typeof limit === 'number' ? limit : undefined,
+      );
       const rows = await this.#transaction(connector, 'read', call, (client) => run(client, query));
       return done({ rows });
     }
@@ -212,7 +226,7 @@ export class DatabaseConnector implements ToolConnector {
           set_config('escale.staff_id', $4, true),
           set_config('escale.request_id', $5, true)`,
         values: [
-          String(STATEMENT_TIMEOUT_MS),
+          String(this.#options.timeoutSeconds * 1000),
           call.principal.kind === 'customer' ? call.principal.externalId : '',
           call.principal.kind,
           call.principal.kind === 'staff' ? call.principal.id : '',
@@ -253,9 +267,9 @@ export class DatabaseConnector implements ToolConnector {
     void known?.pool.end();
     const pool = new pg.Pool({
       connectionString: databaseUrl(connector, role, this.#box),
-      max: POOL_SIZE,
+      max: this.#options.poolSize,
       connectionTimeoutMillis: Math.min(connector.timeoutMs, 5_000),
-      query_timeout: STATEMENT_TIMEOUT_MS + 1_000,
+      query_timeout: this.#options.timeoutSeconds * 1000 + 1_000,
       idleTimeoutMillis: 30_000,
       application_name: 'escale-connector',
       // Numbers and dates keep the exact text of the database: no rounding, no time zone shift

@@ -11,34 +11,24 @@ import {
   type LlmUsage,
   type StructuredRequest,
 } from '../../domain/ports/llm.ts';
+import { errorWrapper, type LlmClientOptions } from './llm-errors.ts';
 
-const TIMEOUT_MS = 90_000;
-
-/** Turns an error of the SDK into one a fallback can decide on. */
-function wrap(error: unknown): LlmError {
-  if (error instanceof LlmError) return error;
-  if (error instanceof APIUserAbortError) return new LlmError('aborted', 'Aborted', false, error);
-  if (error instanceof APIConnectionError) {
-    return new LlmError('unreachable', 'The LLM provider cannot be reached', true, error);
-  }
-  if (error instanceof APIError) {
-    const status = Number(error.status ?? 0);
-    const retryable = status === 408 || status === 409 || status === 429 || status >= 500;
-    return new LlmError(`http_${status}`, `The LLM provider answered ${status}`, retryable, error);
-  }
-  return new LlmError('failed', 'The LLM provider failed', true, error);
-}
+const wrap = errorWrapper({
+  aborted: APIUserAbortError,
+  connection: APIConnectionError,
+  api: APIError,
+});
 
 /** Any provider that speaks the Anthropic Messages API. */
-export class AnthropicCompatibleProvider {
+export class AnthropicCompatibleProvider implements LLMProvider {
   readonly #client: Anthropic;
   readonly #model: string;
 
-  constructor(config: LlmProviderConfig, model: string) {
+  constructor(config: LlmProviderConfig, model: string, options: LlmClientOptions) {
     this.#client = new Anthropic({
       baseURL: config.baseUrl,
       apiKey: config.apiKey ?? 'none',
-      timeout: TIMEOUT_MS,
+      timeout: options.timeoutSeconds * 1000,
       // The fallback decorator counts the tries
       maxRetries: 0,
     });
@@ -188,9 +178,6 @@ export class AnthropicCompatibleProvider {
     ];
   }
 }
-
-// The class is used through the port: this line makes the compiler check that it fits
-void ((provider: AnthropicCompatibleProvider): LLMProvider => provider);
 
 /** Translates the stop reason of the Messages API. */
 function endReason(reason: string | null): 'done' | 'tools' | 'length' | 'refused' {

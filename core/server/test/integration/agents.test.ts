@@ -148,6 +148,14 @@ describe('the limits of a run', () => {
     eventOf(events, 'handover');
     assert.ok(chat.conversation.ticketId);
   });
+
+  test('the same question asked again in a chat is no loop', async () => {
+    const chat = await start();
+    for (let index = 0; index < 4; index += 1) {
+      server.llm.plan(call('get_order', { order_id: 'A1' }), { text: 'Still on its way.' });
+      assert.equal(said(await chat.send('Where is it now?')), 'Still on its way.');
+    }
+  });
 });
 
 describe('ownership', () => {

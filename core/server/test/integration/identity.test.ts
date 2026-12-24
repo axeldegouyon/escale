@@ -112,6 +112,7 @@ describe('second factor', () => {
     await server.advance({ minutes: 2 });
     const second = { totp: codeOf(secret) };
     assert.equal((await signIn('fay@example.com', PASSWORD, second)).status, 200);
+    assert.equal((await signIn('fay@example.com', PASSWORD, second)).status, 401, 'used once');
     const recovery = { recoveryCode: recoveryCodes[0] };
     assert.equal((await signIn('fay@example.com', PASSWORD, recovery)).status, 200);
     assert.equal((await signIn('fay@example.com', PASSWORD, recovery)).status, 401);

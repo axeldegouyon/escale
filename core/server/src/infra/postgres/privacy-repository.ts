@@ -117,13 +117,14 @@ export class PgPrivacyRepository implements PrivacyRepository, RetentionReposito
     });
   }
 
-  async ticketsSolvedBefore(date: Date, limit: number): Promise<ID[]> {
+  async ticketsOverBefore(date: Date, limit: number): Promise<ID[]> {
     const rows = await this.#database.db
       .selectFrom('tickets')
       .select('id')
-      .where('solvedAt', '<', date)
+      // A merged ticket is closed without having been solved
+      .where(sql<boolean>`coalesce(solved_at, closed_at) < ${date}`)
       .where('status', 'in', ['solved', 'closed'])
-      .orderBy('solvedAt')
+      .orderBy(sql`coalesce(solved_at, closed_at)`)
       .limit(limit)
       .execute();
     return rows.map((row) => row.id);

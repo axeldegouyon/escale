@@ -17,7 +17,6 @@ import type {
 import { diffOf, type AuditActor, type AuditService } from '../tools/audit-service.ts';
 import type { SettingsReader } from './settings-reader.ts';
 
-const MAX_LOGO_BYTES = 200 * 1024;
 const LOGO_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const HEX = /^#[0-9a-f]{6}$/i;
 /** Claims of the host token that already have a meaning, so no attribute can take their name. */
@@ -49,6 +48,10 @@ export type HostInput = Partial<Omit<HostSettings, 'tokenSecretEncrypted'>> & {
 };
 export type ThemeInput = Partial<Omit<ThemeSettings, 'logoStorageKey'>>;
 
+export interface SettingsOptions {
+  logoMaxBytes: number;
+}
+
 interface Dependencies {
   settings: SettingsRepository;
   reader: SettingsReader;
@@ -64,9 +67,11 @@ interface Dependencies {
 /** Changes the settings of the installation. Secrets are written, never read back. */
 export class SettingsService {
   readonly #deps: Dependencies;
+  readonly #options: SettingsOptions;
 
-  constructor(dependencies: Dependencies) {
+  constructor(dependencies: Dependencies, options: SettingsOptions) {
     this.#deps = dependencies;
+    this.#options = options;
   }
 
   general(): Promise<Settings> {
@@ -195,8 +200,12 @@ export class SettingsService {
       const type = mediaTypeOf(file.name, file.data);
       if (!type || !LOGO_TYPES.has(type))
         throw invalid('file', 'The logo must be PNG, JPEG or WebP');
-      if (file.data.length > MAX_LOGO_BYTES) {
-        throw new DomainError('too_large', 'The logo is over 200 KB');
+      const { logoMaxBytes } = this.#options;
+      if (file.data.length > logoMaxBytes) {
+        throw new DomainError(
+          'too_large',
+          `The logo is over ${Math.floor(logoMaxBytes / 1024)} KB`,
+        );
       }
       logoStorageKey = `theme/${newId()}.${type.slice('image/'.length)}`;
       await files.put(logoStorageKey, file.data);

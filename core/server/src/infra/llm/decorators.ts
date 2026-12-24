@@ -10,17 +10,18 @@ import {
 import type { Logger } from '../../domain/ports/platform.ts';
 import { redactSecrets } from '../../domain/redaction.ts';
 
-const TRIES = 2;
-
-/** Tries a provider twice, then goes to its fallback when there is one. */
+/** Tries a provider several times, then goes to its fallback when there is one. */
 export class FallbackProvider implements LLMProvider {
   readonly #main: LLMProvider;
   readonly #fallback: LLMProvider | null;
+  readonly #tries: number;
   readonly #logger: Logger;
 
-  constructor(main: LLMProvider, fallback: LLMProvider | null, logger: Logger) {
+  /** @param tries calls to the main provider before the fallback. */
+  constructor(main: LLMProvider, fallback: LLMProvider | null, tries: number, logger: Logger) {
     this.#main = main;
     this.#fallback = fallback;
+    this.#tries = tries;
     this.#logger = logger;
   }
 
@@ -53,7 +54,7 @@ export class FallbackProvider implements LLMProvider {
   }
 
   #attempts(): LLMProvider[] {
-    const main = Array.from({ length: TRIES }, () => this.#main);
+    const main = Array.from({ length: this.#tries }, () => this.#main);
     return this.#fallback ? [...main, this.#fallback] : main;
   }
 
@@ -75,7 +76,7 @@ export class FallbackProvider implements LLMProvider {
     const attempts = this.#attempts().length;
     const canRetry = known?.retryable ?? true;
     if (index >= attempts - 1 || (!canRetry && !this.#fallback)) throw error;
-    const toFallback = this.#fallback !== null && index === TRIES - 1;
+    const toFallback = this.#fallback !== null && index === this.#tries - 1;
     this.#logger.warn(toFallback ? 'llm fallback provider used' : 'llm call will be retried', {
       code: known?.code ?? 'failed',
     });

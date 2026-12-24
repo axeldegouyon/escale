@@ -39,8 +39,8 @@ export interface PrivacyRepository {
 }
 
 export interface RetentionRepository {
-  /** Tickets solved before a date, with a limit so that one run never holds the database. */
-  ticketsSolvedBefore(date: Date, limit: number): Promise<ID[]>;
+  /** Tickets solved or closed before a date, with a limit so that one run never holds the database. */
+  ticketsOverBefore(date: Date, limit: number): Promise<ID[]>;
   /** Deletes what is only useful for a while. @returns the number of rows, by table. */
   deleteOld(limits: {
     /** Runs, finished actions, jobs, deliveries and emails older than this date go. */

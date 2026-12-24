@@ -14,6 +14,8 @@ export interface StaffUser {
   lockedUntil: Date | null;
   totpSecretEncrypted: Buffer | null;
   totpEnabledAt: Date | null;
+  /** Step of the last one-time code that was accepted. */
+  totpLastStep: number | null;
   passwordChangedAt: Date | null;
   lastLoginAt: Date | null;
   createdAt: Date;
@@ -35,6 +37,8 @@ export interface StaffRepository {
   replaceRecoveryCodes(staffId: ID, hashes: Buffer[], now: Date): Promise<void>;
   /** @returns false when no unused code matches. */
   useRecoveryCode(staffId: ID, hash: Buffer, now: Date): Promise<boolean>;
+  /** Uses up a one-time code. @returns false when it, or a later one, was already used. */
+  useTotpStep(staffId: ID, step: number, now: Date): Promise<boolean>;
 }
 
 export interface Customer {

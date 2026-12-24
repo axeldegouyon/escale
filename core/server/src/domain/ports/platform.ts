@@ -21,8 +21,13 @@ export interface JobQueue {
 }
 
 export interface JobStore {
-  /** Takes the next due job for one instance, for the time of the lease. */
+  /**
+   * Takes the next due job for one instance, for the time of the lease.
+   * A job that stopped its instance at every try is given up.
+   */
   claim(kinds: readonly JobKind[], leaseSeconds: number): Promise<Job | null>;
+  /** Keeps a job that is still running, for the time of one more lease. */
+  extend(id: ID, leaseSeconds: number): Promise<void>;
   complete(id: ID): Promise<void>;
   retry(id: ID, delaySeconds: number, error: string): Promise<void>;
   fail(id: ID, error: string): Promise<void>;

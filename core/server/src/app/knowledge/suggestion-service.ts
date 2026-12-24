@@ -1,4 +1,4 @@
-import { newId } from '../../domain/ids.ts';
+import { newId, type ID } from '../../domain/ids.ts';
 import { isObject } from '../../domain/json.ts';
 import type { KnowledgeSuggestion } from '../../domain/knowledge.ts';
 import type { KnowledgeGap, KnowledgeRepository } from '../../domain/ports/knowledge.ts';
@@ -48,30 +48,30 @@ export class SuggestionService {
   async suggest(): Promise<number> {
     const { knowledge, tickets, models, clock, logger } = this.#deps;
     if (!(await models.taskModel('summary'))) return 0;
-    const [collection] = await knowledge.collections();
-    if (!collection) return 0;
+    const collectionIds = (await knowledge.collections()).map((item) => item.id);
+    const [target] = collectionIds;
+    if (!target) return 0;
     let count = 0;
     const since = new Date(clock.now().getTime() - LOOK_BACK_DAYS * 86_400_000);
     for (const ticket of await tickets.solvedByStaff(since, MAX_TICKETS)) {
       if (await knowledge.hasSuggestionFor({ ticketId: ticket.id })) continue;
-      if (await this.#fromTicket(ticket, collection.id)) count += 1;
+      if (await this.#fromTicket(ticket, target, collectionIds)) count += 1;
     }
     for (const gap of await knowledge.gaps(MAX_GAPS)) {
       if (gap.count < GAP_COUNT || (await knowledge.hasSuggestionFor({ gapId: gap.id }))) continue;
-      if (await this.#fromGap(gap, collection.id)) count += 1;
+      if (await this.#fromGap(gap, target)) count += 1;
     }
     logger.info('knowledge suggested', { count });
     return count;
   }
 
-  async #fromTicket(ticket: TicketView, collectionId: string): Promise<boolean> {
-    const { tickets, knowledge, search } = this.#deps;
+  async #fromTicket(ticket: TicketView, collectionId: ID, collectionIds: ID[]): Promise<boolean> {
+    const { tickets, search } = this.#deps;
     const messages = await tickets.messages(ticket.id, 'public');
     const question = messages.find((message) => message.authorKind === 'customer')?.body;
     const answers = messages.filter((message) => message.authorKind === 'support');
     const written = answers.filter((message) => message.origin === 'reply');
     if (!question || written.length === 0) return false;
-    const collectionIds = (await knowledge.collections()).map((item) => item.id);
     const query = question.slice(0, 500);
     const { isGap } = await search.search(query, ticket.language, collectionIds, {
       principalKind: 'system',
@@ -90,7 +90,7 @@ export class SuggestionService {
     });
   }
 
-  #fromGap(gap: KnowledgeGap, collectionId: string): Promise<boolean> {
+  #fromGap(gap: KnowledgeGap, collectionId: ID): Promise<boolean> {
     return this.#draft(FROM_GAP, JSON.stringify({ question: gap.query }), [], {
       collectionId,
       language: gap.language,

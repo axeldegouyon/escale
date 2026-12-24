@@ -6,7 +6,7 @@ import { retryDelay, WEBHOOK_MAX_ATTEMPTS } from '../../src/domain/job.ts';
 import { splitIntoChunks } from '../../src/domain/knowledge.ts';
 import { holdsSecret, redactSecrets, removePersonalDetails } from '../../src/domain/redaction.ts';
 import type { Condition } from '../../src/domain/rules.ts';
-import { totpCode, verifyTotp } from '../../src/domain/totp.ts';
+import { matchTotp, totpCode } from '../../src/domain/totp.ts';
 import { RuleEvaluator } from '../../src/app/tools/rule-evaluator.ts';
 import { limitedMarkdownToHtml } from '../../src/app/events/limited-markdown.ts';
 
@@ -65,8 +65,8 @@ describe('one-time codes', () => {
     const now = new Date(3_000_000);
     const at = (offset: number): string => totpCode(secret, 100 + offset);
     assert.deepEqual(
-      [-2, -1, 0, 1, 2].map((offset) => verifyTotp(secret, at(offset), now)),
-      [false, true, true, true, false],
+      [-2, -1, 0, 1, 2].map((offset) => matchTotp(secret, at(offset), now)),
+      [null, 99, 100, 101, null],
     );
   });
 });

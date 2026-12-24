@@ -12,7 +12,6 @@ import type { SettingsReader } from '../admin/settings-reader.ts';
 import { auditActor, diffOf, type AuditService } from '../tools/audit-service.ts';
 import { randomToken, tokenHash } from './tokens.ts';
 
-const INVITATION_DAYS = 7;
 const SETUP_HOURS = 24;
 
 /** A link that works once. Without a public address, the token alone is given. */
@@ -20,6 +19,11 @@ export interface OneTimeLink {
   token: string;
   url: string | null;
   expiresAt: Date;
+}
+
+export interface StaffOptions {
+  /** Days an invitation link stays valid. */
+  invitationDays: number;
 }
 
 interface Dependencies {
@@ -35,9 +39,11 @@ interface Dependencies {
 /** Manages the accounts of administrators and support staff. */
 export class StaffService {
   readonly #deps: Dependencies;
+  readonly #options: StaffOptions;
 
-  constructor(dependencies: Dependencies) {
+  constructor(dependencies: Dependencies, options: StaffOptions) {
     this.#deps = dependencies;
+    this.#options = options;
   }
 
   list(): Promise<StaffUser[]> {
@@ -136,7 +142,7 @@ export class StaffService {
   async #invite(staffId: ID): Promise<OneTimeLink> {
     const { oneTimeTokens, clock, tx } = this.#deps;
     const now = clock.now();
-    const expiresAt = new Date(now.getTime() + INVITATION_DAYS * 86_400_000);
+    const expiresAt = new Date(now.getTime() + this.#options.invitationDays * 86_400_000);
     const token = randomToken();
     await tx.withinTx(async () => {
       await oneTimeTokens.cancel('invitation', staffId, now);

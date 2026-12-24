@@ -10,6 +10,7 @@ before(() => api.start());
 after(() => api.stop());
 
 const CONFIG = { id: 'p', name: 'P', baseUrl: '', apiStyle: null, apiKey: 'key' };
+const OPTIONS = { timeoutSeconds: 10 };
 const PNG = Buffer.from('image');
 const REQUEST: ChatRequest = {
   system: 'Rules',
@@ -42,7 +43,11 @@ const events = (...list: { type: string }[]) => ({
 
 describe('the Messages API', () => {
   const provider = (): LLMProvider =>
-    new AnthropicCompatibleProvider({ ...CONFIG, kind: 'anthropic', baseUrl: api.url }, 'claude');
+    new AnthropicCompatibleProvider(
+      { ...CONFIG, kind: 'anthropic', baseUrl: api.url },
+      'claude',
+      OPTIONS,
+    );
   const start = {
     type: 'message_start',
     message: {
@@ -153,7 +158,15 @@ describe('the Responses API', () => {
     new OpenAICompatibleProvider(
       { ...CONFIG, kind: 'openai', apiStyle: 'responses', baseUrl: api.url },
       'gpt',
+      OPTIONS,
     );
+
+  test('an answer without its end is an error, not a short answer', async () => {
+    api.on('POST /responses', () =>
+      events({ type: 'response.output_text.delta', delta: 'Half a sen' } as never),
+    );
+    await assert.rejects(collect(provider()), { code: 'cut', retryable: true });
+  });
 
   test('streams the text and the tools', async () => {
     const usage = { input_tokens: 5, output_tokens: 6, total_tokens: 11 };

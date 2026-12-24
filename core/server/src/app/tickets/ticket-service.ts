@@ -72,6 +72,8 @@ export interface TicketDetails {
   runs: AgentRunSummary[];
 }
 
+type MessageInput = Partial<TicketMessage> & Pick<TicketMessage, 'authorKind' | 'origin' | 'body'>;
+
 /** Events of a ticket the customer may see: the others describe the work of the staff. */
 const PUBLIC_EVENTS: ReadonlySet<TicketEventKind> = new Set([
   'created',
@@ -165,18 +167,20 @@ export class TicketService {
     runs: AgentRunSummary[],
   ): Promise<void> {
     const { tickets } = this.#deps;
-    for (const run of runs) await tickets.saveRun(ticketId, run);
+    await tickets.saveRuns(ticketId, runs);
     const saved = new Set(runs.map((run) => run.id));
-    for (const message of messages) {
-      await this.#addMessage(ticketId, {
-        authorKind: message.author,
-        origin: 'chat',
-        body: message.body,
-        createdAt: message.at,
-        runId: message.runId && saved.has(message.runId) ? message.runId : null,
-        aiSources: message.sources ?? null,
-      });
-    }
+    await tickets.insertMessages(
+      messages.map((message) =>
+        this.#message(ticketId, {
+          authorKind: message.author,
+          origin: 'chat',
+          body: message.body,
+          createdAt: message.at,
+          runId: message.runId && saved.has(message.runId) ? message.runId : null,
+          aiSources: message.sources ?? null,
+        }),
+      ),
+    );
   }
 
   /**
@@ -360,25 +364,28 @@ export class TicketService {
 
   /** Deletes a draft of the agent. @returns the run that wrote it, whose actions go too. */
   async dropDraft(staff: StaffPrincipal, id: ID, messageId: ID): Promise<ID | null> {
-    const ticket = await this.find(staff, id);
-    const draft = await this.#draft(ticket.id, messageId);
-    await this.#deps.tickets.deleteMessage(draft.id);
-    await this.#publish('ticket.updated', ticket.id);
-    return draft.runId;
+    const { tickets, tx } = this.#deps;
+    const found = await this.find(staff, id);
+    return tx.withinTx(async () => {
+      // The lock keeps a draft that someone else sends at this moment
+      await tickets.lock(found.id);
+      const draft = await this.#draft(found.id, messageId);
+      await tickets.deleteMessage(draft.id);
+      await this.#publish('ticket.updated', found.id);
+      return draft.runId;
+    });
   }
 
   /** Posts a message written by Escale, such as the outcome of an approved action. */
-  async postSystemMessage(
-    ticketId: ID,
-    body: string,
-    author: 'support' | 'ai_agent',
-  ): Promise<void> {
-    const messageId = await this.#addMessage(ticketId, {
-      authorKind: author,
-      origin: 'system',
-      body,
+  postSystemMessage(ticketId: ID, body: string, author: 'support' | 'ai_agent'): Promise<void> {
+    return this.#deps.tx.withinTx(async () => {
+      const messageId = await this.#addMessage(ticketId, {
+        authorKind: author,
+        origin: 'system',
+        body,
+      });
+      await this.#publish('ticket.replied', ticketId, { messageId, authorKind: author });
     });
-    await this.#publish('ticket.replied', ticketId, { messageId, authorKind: author });
   }
 
   /**
@@ -480,19 +487,22 @@ export class TicketService {
     id: ID,
     changes: { categoryId?: ID; subject?: string },
   ): Promise<TicketView> {
-    const { tickets, clock } = this.#deps;
+    const { tickets, tx, clock } = this.#deps;
     const ticket = await this.find(staff, id);
     if (changes.categoryId && !(await tickets.findCategory(changes.categoryId))) {
       throw invalid('categoryId', 'This category does not exist');
     }
-    await tickets.update(ticket.id, changes, clock.now());
-    await this.#publish('ticket.updated', ticket.id);
+    await tx.withinTx(async () => {
+      await tickets.update(ticket.id, changes, clock.now());
+      await this.#publish('ticket.updated', ticket.id);
+    });
     return (await tickets.find(ticket.id))!;
   }
 
   /**
    * Merges a ticket into another one of the same customer. It cannot be undone.
-   * @throws DomainError when the customers differ or a ticket was already merged.
+   * @throws DomainError when the customers differ, a ticket was already merged or the target is
+   * closed: nobody could answer there any more.
    */
   async merge(staff: StaffPrincipal, fromId: ID, intoId: ID): Promise<TicketView> {
     if (staff.role !== 'admin') throw forbidden('Only administrators merge tickets');
@@ -507,6 +517,9 @@ export class TicketService {
       if (from.customerId === null || from.customerId !== into.customerId) {
         throw conflict('The tickets belong to different customers');
       }
+      if (into.status === 'closed') {
+        throw conflict('A ticket cannot be merged into a closed one', 'closed');
+      }
       const now = clock.now();
       const actor = actorOf(staff);
       await tickets.moveContent(from.id, into.id);
@@ -517,7 +530,7 @@ export class TicketService {
       );
       await this.addEvent(from.id, 'merged', actor, { intoId: into.id });
       await this.addEvent(into.id, 'merged', actor, { from: await this.labelOf(from) });
-      if (from.status === 'open' && into.status !== 'open' && into.status !== 'closed') {
+      if (from.status === 'open' && into.status !== 'open') {
         await this.#move(into, 'open', actor, now);
       }
       await audit.record(
@@ -546,24 +559,26 @@ export class TicketService {
     id: ID,
     input: { helpful: boolean; comment?: string | undefined },
   ): Promise<void> {
-    const { tickets, clock, counters } = this.#deps;
+    const { tickets, tx, clock, counters } = this.#deps;
     const ticket = await this.find(customer, id);
     if (ticket.status !== 'solved' && ticket.status !== 'closed') {
       throw conflict('Only a solved ticket can be rated');
     }
-    if (!(await tickets.rating(ticket.id))) {
-      await counters.add('ratings', `ticket:${input.helpful ? 'helpful' : 'not_helpful'}`);
-    }
-    await tickets.saveRating({
-      id: newId(),
-      customerId: customer.id,
-      messageId: null,
-      ticketId: ticket.id,
-      helpful: input.helpful,
-      comment: input.comment ?? null,
-      createdAt: clock.now(),
+    await tx.withinTx(async () => {
+      const isNew = await tickets.saveRating({
+        id: newId(),
+        customerId: customer.id,
+        messageId: null,
+        ticketId: ticket.id,
+        helpful: input.helpful,
+        comment: input.comment ?? null,
+        createdAt: clock.now(),
+      });
+      if (isNew) {
+        await counters.add('ratings', `ticket:${input.helpful ? 'helpful' : 'not_helpful'}`);
+      }
+      await this.addEvent(ticket.id, 'rated', actorOf(customer), { helpful: input.helpful });
     });
-    await this.addEvent(ticket.id, 'rated', actorOf(customer), { helpful: input.helpful });
   }
 
   /** Solves a ticket the customer has not answered for the time set by the administrator. */
@@ -573,7 +588,8 @@ export class TicketService {
       const ticket = await tickets.lock(ticketId);
       // A reply since then has moved the date, and has its own deadline
       if (ticket?.status !== 'waiting_for_customer') return;
-      if ((await this.#lastReply(ticketId)) > since) return;
+      const last = await tickets.lastReplyAt(ticketId);
+      if (last && last > since) return;
       await this.#move(ticket, 'solved', SYSTEM_ACTOR, clock.now());
       await this.#publish('ticket.autosolved', ticketId);
     });
@@ -768,17 +784,15 @@ export class TicketService {
     });
   }
 
-  async #lastReply(ticketId: ID): Promise<Date> {
-    const messages = await this.#deps.tickets.messages(ticketId, 'public');
-    return messages.at(-1)?.createdAt ?? new Date(0);
+  async #addMessage(ticketId: ID, message: MessageInput): Promise<ID> {
+    const row = this.#message(ticketId, message);
+    await this.#deps.tickets.insertMessages([row]);
+    return row.id;
   }
 
-  async #addMessage(
-    ticketId: ID,
-    message: Partial<TicketMessage> & Pick<TicketMessage, 'authorKind' | 'origin' | 'body'>,
-  ): Promise<ID> {
-    const id = newId();
-    await this.#deps.tickets.insertMessage({
+  /** Completes a message with what most of them have in common. */
+  #message(ticketId: ID, message: MessageInput): Omit<TicketMessage, 'authorName'> {
+    return {
       authorStaffId: null,
       visibility: 'public',
       runId: null,
@@ -786,10 +800,9 @@ export class TicketService {
       createdAt: this.#deps.clock.now(),
       ...message,
       body: message.body.slice(0, 20_000),
-      id,
+      id: newId(),
       ticketId,
-    });
-    return id;
+    };
   }
 
   async #draft(ticketId: ID, messageId: ID): Promise<TicketMessage> {
@@ -798,11 +811,15 @@ export class TicketService {
     return message;
   }
 
-  async #category({ category: key, channel }: NewTicketInput): Promise<TicketCategory> {
+  async #category(input: NewTicketInput): Promise<TicketCategory> {
+    const { category: key, channel, previousTicketId } = input;
     const active = (await this.#deps.tickets.categories()).filter((category) => category.active);
     const chosen = active.find((item) => item.key === key);
-    // A person chooses in a list, while a model may write a key that does not exist
-    if (!chosen && channel !== 'chat') throw invalid('category', 'This category does not exist');
+    // A person chooses in a list, while a model may write a key that does not exist, and a
+    // reopened ticket may have a category that was turned off since
+    if (!chosen && channel !== 'chat' && !previousTicketId) {
+      throw invalid('category', 'This category does not exist');
+    }
     const category = chosen ?? active.find((item) => item.key === 'other');
     if (!category) throw conflict('The installation has no ticket category');
     return category;

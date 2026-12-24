@@ -97,6 +97,9 @@ export class PgTicketRepository implements TicketRepository {
     let select = this.#views();
     if (filter.customerId) select = select.where('customerId', '=', filter.customerId);
     if (filter.status) select = select.where('tickets.status', '=', filter.status);
+    if (filter.isOver !== undefined) {
+      select = select.where('tickets.status', filter.isOver ? '=' : '!=', 'closed');
+    }
     if (filter.assigneeId === null) select = select.where('assigneeId', 'is', null);
     else if (filter.assigneeId) select = select.where('assigneeId', '=', filter.assigneeId);
     if (filter.categoryId) select = select.where('categoryId', '=', filter.categoryId);
@@ -213,10 +216,24 @@ export class PgTicketRepository implements TicketRepository {
     return row ?? null;
   }
 
-  async insertMessage(message: Omit<TicketMessage, 'authorName'>): Promise<void> {
+  async lastReplyAt(ticketId: ID): Promise<Date | null> {
+    const row = await this.#database.db
+      .selectFrom('ticketMessages')
+      .select('createdAt')
+      .where('ticketId', '=', ticketId)
+      .where('visibility', '=', 'public')
+      .where('origin', '!=', 'system')
+      .orderBy('createdAt', 'desc')
+      .limit(1)
+      .executeTakeFirst();
+    return row?.createdAt ?? null;
+  }
+
+  async insertMessages(messages: Omit<TicketMessage, 'authorName'>[]): Promise<void> {
+    if (messages.length === 0) return;
     await this.#database.db
       .insertInto('ticketMessages')
-      .values({ ...message, aiSources: jsonb(message.aiSources) })
+      .values(messages.map((message) => ({ ...message, aiSources: jsonb(message.aiSources) })))
       .execute();
   }
 
@@ -274,18 +291,29 @@ export class PgTicketRepository implements TicketRepository {
     }));
   }
 
-  async saveRun(ticketId: ID, run: AgentRunSummary): Promise<void> {
-    const { id, ...summary } = run;
-    const values = {
-      ...summary,
+  async saveRuns(ticketId: ID, runs: readonly AgentRunSummary[]): Promise<void> {
+    if (runs.length === 0) return;
+    const values = runs.map((run) => ({
+      ...run,
       ticketId,
       startedAt: new Date(run.startedAt),
       finishedAt: run.finishedAt === null ? null : new Date(run.finishedAt),
-    };
+    }));
+    // Only what changes while a run goes on
+    const changing = [
+      ...(['ticketId', 'model', 'status', 'steps', 'tainted', 'inputTokens'] as const),
+      ...(['outputTokens', 'costMicros', 'errorCode', 'finishedAt'] as const),
+    ];
     await this.#database.db
       .insertInto('agentRuns')
-      .values({ id, ...values })
-      .onConflict((conflict) => conflict.column('id').doUpdateSet(values))
+      .values(values)
+      .onConflict((conflict) =>
+        conflict
+          .column('id')
+          .doUpdateSet((eb) =>
+            Object.fromEntries(changing.map((column) => [column, eb.ref(`excluded.${column}`)])),
+          ),
+      )
       .execute();
   }
 
@@ -362,9 +390,9 @@ export class PgTicketRepository implements TicketRepository {
     helpful: boolean;
     comment: string | null;
     createdAt: Date;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const { helpful, comment, createdAt } = rating;
-    await this.#database.db
+    const row = await this.#database.db
       .insertInto('ratings')
       .values(rating)
       .onConflict((conflict) =>
@@ -374,7 +402,10 @@ export class PgTicketRepository implements TicketRepository {
           // An answer of someone else keeps its rating
           .where('ratings.customerId', '=', rating.customerId),
       )
-      .execute();
+      .returning('id')
+      .executeTakeFirst();
+    // A replaced rating keeps the ID it was given the first time
+    return row?.id === rating.id;
   }
 
   async rating(ticketId: ID): Promise<{ helpful: boolean; comment: string | null } | null> {

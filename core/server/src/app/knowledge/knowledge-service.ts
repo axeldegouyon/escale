@@ -28,8 +28,6 @@ import { htmlToMarkdown } from './html-to-markdown.ts';
 
 const EMBED_BATCH = 64;
 const MAX_IMPORT = 100;
-/** Similarity a passage needs to count as an answer. Below it, the question is kept as a gap. */
-const GOOD_SIMILARITY = 0.4;
 
 export interface DocumentInput {
   collectionId: ID;
@@ -49,6 +47,11 @@ export interface SearchResult {
   isGap: boolean;
 }
 
+export interface KnowledgeOptions {
+  /** Similarity a passage needs to count as an answer. Below it, the question is kept as a gap. */
+  goodSimilarity: number;
+}
+
 interface Dependencies {
   knowledge: KnowledgeRepository;
   index: SearchIndex;
@@ -64,9 +67,11 @@ interface Dependencies {
 /** Keeps the general knowledge of the installation and finds the passages that answer a question. */
 export class KnowledgeService implements JobHandler {
   readonly #deps: Dependencies;
+  readonly #options: KnowledgeOptions;
 
-  constructor(dependencies: Dependencies) {
+  constructor(dependencies: Dependencies, options: KnowledgeOptions) {
     this.#deps = dependencies;
+    this.#options = options;
   }
 
   collections(): Promise<(KnowledgeCollection & { documentCount: number })[]> {
@@ -187,7 +192,7 @@ export class KnowledgeService implements JobHandler {
       passages = await index.search({ ...request, language: defaultLanguage });
     }
     const best = passages.length > 0 ? Math.max(...passages.map((item) => item.score)) : null;
-    const isGap = best === null || (semantic !== null && best < GOOD_SIMILARITY);
+    const isGap = best === null || (semantic !== null && best < this.#options.goodSimilarity);
     if (isGap && options.recordGap) await this.#recordGap(query, language, best, semantic);
     return { passages, isGap };
   }

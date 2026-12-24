@@ -141,6 +141,7 @@ A conversation has no table: its state is sealed by the server and held by the c
 | Refresh tokens, API keys, links, recovery codes and passwords are hashed in `*_hash` columns, with Argon2id for passwords | A copy of the database opens no session |
 | Closed lists are `text` with a `CHECK` | A value is added or removed in a simple migration |
 | Every text a client can send has a length `CHECK` | Last line of defence behind the API validation |
+| `staff_users.totp_last_step` keeps the step of the last one-time code | A code that somebody saw cannot be used a second time |
 | Languages and emails use the `language_code` and `email_address` domains | One rule everywhere |
 | Times are `timestamptz`, set by the application, without triggers | Business rules stay in TypeScript, where they are tested |
 | Every foreign key states what deleting its target does, and has an index (except `updated_by` in the settings tables) | Privacy and retention deletes neither fail nor scan whole tables |
