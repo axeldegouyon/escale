@@ -1,0 +1,17 @@
+# Only what the images copy
+*
+!package.json
+!package-lock.json
+!.npmrc
+!tsconfig.base.json
+!api/openapi.yaml
+!core/server/package.json
+!core/server/migrations
+!core/server/src
+!core/sdk/package.json
+!core/sdk/tsconfig.json
+!core/sdk/src
+!examples
+**/node_modules
+**/dist
+**/.env*

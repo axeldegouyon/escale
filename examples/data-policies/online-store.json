@@ -1,0 +1,118 @@
+{
+  "customerTable": "customers",
+  "customerKeyColumn": "external_id",
+  "resources": [
+    {
+      "tableName": "orders",
+      "label": "orders",
+      "description": "Orders of the store. The number, such as S-1001, is what customers know.",
+      "scope": "owned",
+      "ownershipPath": [
+        { "column": "customer_id", "references": { "table": "customers", "column": "id" } }
+      ],
+      "protected": false,
+      "operations": { "customer": ["read", "update"], "admin": ["read", "update"] },
+      "columns": [
+        {
+          "name": "id",
+          "read": ["customer", "admin"],
+          "write": [],
+          "filter": ["customer", "admin"]
+        },
+        {
+          "name": "number",
+          "read": ["customer", "admin"],
+          "write": [],
+          "filter": ["customer", "admin"]
+        },
+        {
+          "name": "status",
+          "description": "An order can change until it is sent",
+          "read": ["customer", "admin"],
+          "write": [],
+          "filter": ["customer", "admin"]
+        },
+        {
+          "name": "shipping_address",
+          "read": ["customer", "admin"],
+          "write": ["customer", "admin"],
+          "filter": [],
+          "constraints": { "maxLength": 200 }
+        },
+        {
+          "name": "shipping_city",
+          "read": ["customer", "admin"],
+          "write": ["customer", "admin"],
+          "filter": ["admin"],
+          "constraints": { "maxLength": 100 }
+        },
+        { "name": "total_cents", "read": ["customer", "admin"], "write": [], "filter": [] },
+        { "name": "created_at", "read": ["customer", "admin"], "write": [], "filter": ["admin"] },
+        { "name": "delivered_at", "read": ["customer", "admin"], "write": [], "filter": ["admin"] },
+        { "name": "internal_note", "read": ["admin"], "write": ["admin"], "filter": [] }
+      ],
+      "redactedColumns": ["shipping_address", "shipping_city"]
+    },
+    {
+      "tableName": "order_lines",
+      "label": "order_lines",
+      "description": "Products of an order",
+      "scope": "owned",
+      "ownershipPath": [
+        { "column": "order_id", "references": { "table": "orders", "column": "id" } },
+        { "column": "customer_id", "references": { "table": "customers", "column": "id" } }
+      ],
+      "protected": false,
+      "operations": { "customer": ["read"], "admin": ["read"] },
+      "columns": [
+        { "name": "id", "read": ["customer", "admin"], "write": [], "filter": [] },
+        {
+          "name": "order_id",
+          "read": ["customer", "admin"],
+          "write": [],
+          "filter": ["customer", "admin"]
+        },
+        { "name": "product_id", "read": ["customer", "admin"], "write": [], "filter": [] },
+        { "name": "quantity", "read": ["customer", "admin"], "write": [], "filter": [] }
+      ],
+      "redactedColumns": []
+    },
+    {
+      "tableName": "products",
+      "label": "products",
+      "description": "Catalog of the store. Prices and stock are never changed from here.",
+      "scope": "public",
+      "ownershipPath": null,
+      "protected": true,
+      "operations": { "visitor": ["read"], "customer": ["read"], "admin": ["read"] },
+      "columns": [
+        {
+          "name": "id",
+          "read": ["visitor", "customer", "admin"],
+          "write": [],
+          "filter": ["visitor", "customer", "admin"]
+        },
+        {
+          "name": "name",
+          "read": ["visitor", "customer", "admin"],
+          "write": [],
+          "filter": ["visitor", "customer", "admin"]
+        },
+        {
+          "name": "description",
+          "read": ["visitor", "customer", "admin"],
+          "write": [],
+          "filter": ["visitor", "customer", "admin"]
+        },
+        {
+          "name": "price_cents",
+          "read": ["visitor", "customer", "admin"],
+          "write": [],
+          "filter": []
+        },
+        { "name": "stock", "read": ["visitor", "customer", "admin"], "write": [], "filter": [] }
+      ],
+      "redactedColumns": []
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+# The demo store on top of the quick start. For a local machine only: its passwords are public.
+#   docker compose -f compose.yaml -f examples/compose.yaml up -d --wait
+#   docker compose -f compose.yaml -f examples/compose.yaml run --rm setup \
+#     "$(docker compose exec core node src/cli.ts setup-link)"
+# Then open http://localhost:8090, or chat in the terminal:
+#   docker compose -f compose.yaml -f examples/compose.yaml run --rm headless
+x-examples: &examples
+  image: escale-examples
+  build:
+    context: .
+    dockerfile: examples/Dockerfile
+  read_only: true
+  cap_drop: ['ALL']
+  security_opt: ['no-new-privileges:true']
+
+x-secrets: &secrets
+  DEMO_HOST_SECRET: demo-secret-shared-by-the-store-and-escale
+  DEMO_API_KEY: demo-api-key
+
+services:
+  web:
+    environment:
+      ESCALE_WIDGET_ORIGINS: http://localhost:8090
+
+  store-database:
+    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_DB: store
+      POSTGRES_USER: store
+      POSTGRES_PASSWORD: store
+    volumes:
+      - ./examples/demo-store/schema.sql:/docker-entrypoint-initdb.d/1-schema.sql:ro
+      - ./examples/demo-store/roles.sql:/docker-entrypoint-initdb.d/2-roles.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U store']
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+
+  store:
+    <<: *examples
+    depends_on:
+      store-database: { condition: service_healthy }
+    environment:
+      <<: *secrets
+      PORT: 8090
+      STORE_DATABASE_URL: postgres://store:store@store-database:5432/store
+      ESCALE_WEB_URL: ${ESCALE_INITIAL_WEB_URL:-http://localhost:8081}
+    ports: ['127.0.0.1:8090:8090']
+
+  # Stands in for a language model. Set DEMO_MODEL_* in .env to use a real one.
+  model:
+    <<: *examples
+    command: ['node', 'examples/model/main.ts']
+    environment: { PORT: 8099 }
+
+  setup:
+    <<: *examples
+    profiles: ['tools']
+    healthcheck: { disable: true }
+    entrypoint: ['node', 'examples/demo-store/setup.ts']
+    environment:
+      <<: *secrets
+      ESCALE_CORE_URL: http://core:8080
+      ESCALE_WEB_URL: ${ESCALE_INITIAL_WEB_URL:-http://localhost:8081}
+      STORE_URL: http://localhost:8090
+      STORE_API_URL: http://store:8090
+      STORE_DATABASE_URL: postgres://store:store@store-database:5432/store
+      STORE_READ_URL: postgres://escale_read:escale_read@store-database:5432/store
+      STORE_WRITE_URL: postgres://escale_write:escale_write@store-database:5432/store
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
+      DEMO_MODEL_KIND: ${DEMO_MODEL_KIND:-}
+      DEMO_MODEL_URL: ${DEMO_MODEL_URL:-}
+      DEMO_MODEL_KEY: ${DEMO_MODEL_KEY:-}
+      DEMO_MODEL_NAME: ${DEMO_MODEL_NAME:-}
+
+  headless:
+    <<: *examples
+    profiles: ['tools']
+    healthcheck: { disable: true }
+    entrypoint: ['node', 'examples/headless/chat.ts']
+    environment:
+      ESCALE_CORE_URL: http://core:8080
+      STORE_API_URL: http://store:8090

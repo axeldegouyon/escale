@@ -1,12 +1,11 @@
 # Dependencies
 node_modules/
-.pnpm-store/
 
 # Build outputs
 dist/
-web/*/dist/
+/site/
+*.tgz
 *.tsbuildinfo
-.vite/
 
 # Local configuration and secrets: only the example is committed
 .env
@@ -16,9 +15,6 @@ web/*/dist/
 # Test reports and coverage
 coverage/
 .nyc_output/
-playwright-report/
-test-results/
-blob-report/
 
 # Local data, such as attachments stored on disk
 /data/
@@ -26,7 +22,6 @@ blob-report/
 # Logs
 *.log
 npm-debug.log*
-pnpm-debug.log*
 
 # Editors and operating systems
 .idea/
@@ -38,5 +33,5 @@ Thumbs.db
 desktop.ini
 
 # AI agent settings
-.claude/
-.agent/
+.claude
+.agent

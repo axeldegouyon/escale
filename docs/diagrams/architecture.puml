@@ -37,10 +37,10 @@ rectangle "Escale Core (escale-core image, stateless instances, no user interfac
   rectangle "TB1 / TB2: untrusted input" #E3F2FD {
     component "REST API /v1, SSE chat\nstreams, @escale/sdk" as REST
     component "Signed webhooks" as WH
-    component "MCP endpoint /mcp\n(2026-07-28, stateless)" as MCP
+    component "MCP endpoint /mcp\n(stateless)" as MCP
   }
   rectangle "Agents" #E8F5E9 {
-    component "Agent chat runtime\none profile per audience,\nprocedures, simulations" as RT
+    component "Agent chat runtime\none profile per audience,\nprocedures, simulations;\nchat state sealed, held by the client" as RT
     component "Guards\ninput, output, taint" as GD
   }
   rectangle "Tool gateway: the security boundary" #FFEBEE {
@@ -60,14 +60,18 @@ rectangle "Escale Core (escale-core image, stateless instances, no user interfac
   }
 }
 
-database "PostgreSQL\nconversations, runs, actions,\ntickets, knowledge + pgvector,\naudit, jobs" as DB
+database "PostgreSQL\ntickets with their transcripts and runs,\npending actions, knowledge + pgvector,\naudit, jobs" as DB
+rectangle "File storage\nlocal disk or S3-compatible" as FILES #FFEBEE
 rectangle "LLM providers (TB3)\nOpenAI-compatible,\nAnthropic-compatible" as LLMP #FFF3E0
 rectangle "Host app (TB4)\nAPI and database:\ncatalog, orders, accounts" as HOST #FFF3E0
-rectangle "SMTP\n(no-reply, outbound only)" as MAIL #FFF3E0
+rectangle "Email service\nSMTP or HTTP\n(no-reply, outbound only)" as MAIL #FFF3E0
+rectangle "Analytics (optional)\nUmami or HTTP" as STATS #FFF3E0
 
 CWA --> REST
 AWA --> REST
 WID --> REST
+CWA ..> STATS
+WID ..> STATS
 HAP --> REST
 HBE --> REST
 MCPC --> MCP
@@ -85,6 +89,7 @@ POL --> KB
 POL --> HTTP
 POL --> SQL
 POL --> CLT
+KB --> LLMP
 HTTP --> HOST
 SQL --> HOST
 TIX --> JOBS
@@ -94,6 +99,7 @@ JOBS --> MAIL
 RT --> DB
 ACT --> DB
 TIX --> DB
+TIX --> FILES
 KB --> DB
 AUD --> DB
 

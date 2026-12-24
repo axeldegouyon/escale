@@ -1,0 +1,155 @@
+# Quick start: Escale Core, the Web template and PostgreSQL on one server.
+#   cp .env.example .env        and fill the three required values
+#   docker compose up -d --wait
+#   docker compose exec core node src/cli.ts setup-link
+name: escale
+
+services:
+  database:
+    image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+    environment:
+      POSTGRES_DB: escale
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      ESCALE_DATABASE_PASSWORD: ${ESCALE_DATABASE_PASSWORD:?Set ESCALE_DATABASE_PASSWORD in .env}
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./deploy/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Over TCP: the server that runs the first scripts listens on its socket only
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U escale -d escale']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
+      start_interval: 1s
+    shm_size: 128mb
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+
+  core:
+    image: ghcr.io/axeldegouyon/escale-core:1
+    build:
+      context: .
+      dockerfile: core/server/Dockerfile
+    depends_on:
+      database: { condition: service_healthy }
+    environment:
+      ESCALE_DATABASE_URL: postgres://escale:${ESCALE_DATABASE_PASSWORD}@database:5432/escale
+      ESCALE_MASTER_KEY: ${ESCALE_MASTER_KEY:?Set ESCALE_MASTER_KEY in .env}
+      ESCALE_INITIAL_WEB_URL: ${ESCALE_INITIAL_WEB_URL:-http://localhost:8081}
+      # A name alone takes its value from .env; without one, the server uses its default.
+      # They are named one by one so that the Core never gets the password of the PostgreSQL admin
+      ESCALE_DATABASE_POOL:
+      ESCALE_MASTER_KEY_PREVIOUS:
+      ESCALE_TRUSTED_PROXIES:
+      ESCALE_FILES_DRIVER:
+      ESCALE_S3_ENDPOINT:
+      ESCALE_S3_BUCKET:
+      ESCALE_S3_REGION:
+      ESCALE_S3_ACCESS_KEY_ID:
+      ESCALE_S3_SECRET_ACCESS_KEY:
+      ESCALE_CLAMAV_HOST:
+      ESCALE_CLAMAV_PORT:
+      ESCALE_WEBHOOKS_PRIVATE_NETWORK:
+      ESCALE_LOG_LEVEL:
+      ESCALE_JOB_CONCURRENCY:
+      ESCALE_LIMIT_REQUESTS_PER_MINUTE:
+      ESCALE_LIMIT_MESSAGES_PER_MINUTE:
+      ESCALE_LIMIT_SIGN_INS_PER_MINUTE:
+      ESCALE_LIMIT_CONTACTS_PER_MINUTE:
+      ESCALE_LIMIT_CONTACTS_PER_HOUR:
+      ESCALE_LIMIT_TOOL_EMAILS_PER_HOUR:
+      ESCALE_LIMIT_TOOL_CALLS_PER_MINUTE:
+      ESCALE_EMAIL_DRIVER:
+      ESCALE_EMAIL_HTTP_URL:
+      ESCALE_EMAIL_HTTP_SECRET:
+      ESCALE_EMAIL_GROUPING_MINUTES:
+      ESCALE_STAFF_SESSION_DAYS:
+      ESCALE_CUSTOMER_SESSION_DAYS:
+      ESCALE_INVITATION_DAYS:
+      ESCALE_PASSWORD_MIN_LENGTH:
+      ESCALE_SIGN_IN_FREE_ATTEMPTS:
+      ESCALE_APPROVAL_DAYS:
+      ESCALE_AGENT_MAX_OUTPUT_TOKENS:
+      ESCALE_AGENT_CALL_TIMEOUT_SECONDS:
+      ESCALE_AGENT_MAX_QUESTIONS:
+      ESCALE_AGENT_MAX_COMPLAINTS:
+      ESCALE_CONVERSATION_MAX_MESSAGES:
+      ESCALE_LLM_TIMEOUT_SECONDS:
+      ESCALE_LLM_TRIES:
+      ESCALE_KNOWLEDGE_MIN_SIMILARITY:
+      ESCALE_KNOWLEDGE_GOOD_SIMILARITY:
+      ESCALE_HOST_DATABASE_TIMEOUT_SECONDS:
+      ESCALE_HOST_DATABASE_POOL:
+      ESCALE_HOST_DATABASE_MAX_ROWS:
+      ESCALE_FILE_LINK_MINUTES:
+      ESCALE_LOGO_MAX_BYTES:
+      ESCALE_NIGHT_HOUR:
+      ESCALE_DETAILS_RETENTION_DAYS:
+      ESCALE_EXPORT_DAYS:
+      # Settings of the store, which the admin app shows as fixed once they are set here
+      ESCALE_INSTANCE_NAME:
+      ESCALE_PUBLIC_URL:
+      ESCALE_DEFAULT_LANGUAGE:
+      ESCALE_LANGUAGES:
+      ESCALE_CORS_ALLOWED_ORIGINS:
+      ESCALE_TICKET_NUMBER_PREFIX:
+      ESCALE_ATTACHMENTS_TO_AI:
+      ESCALE_ATTACHMENT_MAX_BYTES:
+      ESCALE_TICKET_RETENTION_MONTHS:
+      ESCALE_CONVERSATION_AUTOCLOSE_HOURS:
+      ESCALE_TICKET_WAITING_AUTOSOLVE_DAYS:
+      ESCALE_TICKET_REOPEN_DAYS:
+      ESCALE_ACTION_TTL_MINUTES:
+      ESCALE_STAFF_TOTP_REQUIRED:
+      ESCALE_STEP_UP_MINUTES:
+      ESCALE_TICKET_OVERDUE_HOURS:
+      ESCALE_LLM_MONTHLY_BUDGET:
+      ESCALE_CAPTCHA_PROVIDER:
+      ESCALE_CAPTCHA_SITE_KEY:
+      ESCALE_CAPTCHA_SECRET:
+      ESCALE_EMAIL_FROM_ADDRESS:
+      ESCALE_EMAIL_FROM_NAME:
+      ESCALE_SMTP_HOST:
+      ESCALE_SMTP_PORT:
+      ESCALE_SMTP_TLS:
+      ESCALE_SMTP_USERNAME:
+      ESCALE_SMTP_PASSWORD:
+      ESCALE_HOST_TOKEN_ALGORITHM:
+      ESCALE_HOST_TOKEN_SECRET:
+      ESCALE_HOST_TOKEN_PUBLIC_KEY:
+      ESCALE_HOST_TOKEN_ISSUER:
+      ESCALE_HOST_TOKEN_AUDIENCE:
+    ports:
+      - ${ESCALE_BIND:-127.0.0.1}:${ESCALE_CORE_PORT:-8080}:8080
+    volumes:
+      - files:/data
+    read_only: true
+    tmpfs: ['/tmp']
+    cap_drop: ['ALL']
+    security_opt: ['no-new-privileges:true']
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  web:
+    image: ghcr.io/axeldegouyon/escale-web:1
+    build: ${ESCALE_WEB_SOURCE:-../escale-web-template}
+    environment:
+      ESCALE_CORE_URL: ${ESCALE_CORE_URL:-http://localhost:8080}
+      ESCALE_SIGN_IN_URL:
+      ESCALE_WIDGET_ORIGINS:
+      ESCALE_CAPTCHA_ORIGINS:
+      ESCALE_ANALYTICS_DRIVER:
+      ESCALE_ANALYTICS_URL:
+      ESCALE_ANALYTICS_WEBSITE_ID:
+    ports:
+      - ${ESCALE_BIND:-127.0.0.1}:${ESCALE_WEB_PORT:-8081}:8080
+    read_only: true
+    tmpfs: ['/tmp']
+    cap_drop: ['ALL']
+    security_opt: ['no-new-privileges:true']
+    restart: unless-stopped
+
+volumes:
+  database:
+  files:
