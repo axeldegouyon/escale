@@ -1,0 +1,108 @@
+{
+  "customerTable": "users",
+  "customerKeyColumn": "id",
+  "resources": [
+    {
+      "tableName": "users",
+      "label": "accounts",
+      "description": "The account of the person who asks",
+      "scope": "owned",
+      "ownershipPath": [{ "column": "id" }],
+      "protected": false,
+      "operations": { "customer": ["read", "update"], "admin": ["read"] },
+      "columns": [
+        { "name": "id", "read": ["customer", "admin"], "write": [], "filter": ["admin"] },
+        { "name": "email", "read": ["customer", "admin"], "write": [], "filter": ["admin"] },
+        {
+          "name": "display_name",
+          "read": ["customer", "admin"],
+          "write": ["customer"],
+          "filter": [],
+          "constraints": { "maxLength": 80 }
+        },
+        {
+          "name": "locale",
+          "read": ["customer", "admin"],
+          "write": ["customer"],
+          "filter": [],
+          "constraints": { "enum": ["en", "fr"] }
+        }
+      ],
+      "redactedColumns": ["email", "display_name"]
+    },
+    {
+      "tableName": "projects",
+      "label": "projects",
+      "description": "Projects the person owns. A customer can rename or archive one, never delete it.",
+      "scope": "owned",
+      "ownershipPath": [{ "column": "owner_id" }],
+      "protected": false,
+      "operations": { "customer": ["read", "insert", "update"], "admin": ["read", "update"] },
+      "columns": [
+        {
+          "name": "id",
+          "read": ["customer", "admin"],
+          "write": [],
+          "filter": ["customer", "admin"]
+        },
+        {
+          "name": "name",
+          "read": ["customer", "admin"],
+          "write": ["customer"],
+          "filter": ["customer", "admin"],
+          "constraints": { "maxLength": 80 }
+        },
+        {
+          "name": "status",
+          "read": ["customer", "admin"],
+          "write": ["customer", "admin"],
+          "filter": ["customer", "admin"],
+          "constraints": { "enum": ["active", "archived"] }
+        },
+        { "name": "created_at", "read": ["customer", "admin"], "write": [], "filter": ["admin"] }
+      ],
+      "redactedColumns": []
+    },
+    {
+      "tableName": "subscriptions",
+      "label": "subscriptions",
+      "description": "Plan and renewal. Only the billing system changes it.",
+      "scope": "owned",
+      "ownershipPath": [{ "column": "user_id" }],
+      "protected": true,
+      "operations": { "customer": ["read"], "admin": ["read"] },
+      "columns": [
+        { "name": "id", "read": ["customer", "admin"], "write": [], "filter": [] },
+        { "name": "plan", "read": ["customer", "admin"], "write": [], "filter": ["admin"] },
+        { "name": "seats", "read": ["customer", "admin"], "write": [], "filter": [] },
+        { "name": "renews_at", "read": ["customer", "admin"], "write": [], "filter": ["admin"] }
+      ],
+      "redactedColumns": []
+    },
+    {
+      "tableName": "plans",
+      "label": "plans",
+      "description": "Plans on sale, with their monthly price in cents",
+      "scope": "public",
+      "ownershipPath": null,
+      "protected": true,
+      "operations": { "visitor": ["read"], "customer": ["read"], "admin": ["read"] },
+      "columns": [
+        {
+          "name": "id",
+          "read": ["visitor", "customer", "admin"],
+          "write": [],
+          "filter": ["visitor", "customer", "admin"]
+        },
+        { "name": "name", "read": ["visitor", "customer", "admin"], "write": [], "filter": [] },
+        {
+          "name": "monthly_cents",
+          "read": ["visitor", "customer", "admin"],
+          "write": [],
+          "filter": []
+        }
+      ],
+      "redactedColumns": []
+    }
+  ]
+}

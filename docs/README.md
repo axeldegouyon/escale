@@ -4,6 +4,11 @@
 
 | Guide | Content |
 | --- | --- |
+| [Quick start](guides/quick-start.md) | Start Escale on one machine, with a demo store or with your own app |
+| [Host integration](guides/host-integration.md) | Widget, signed-in customers, client tools, SDK, API keys, webhooks, MCP |
+| [Tools](guides/tools.md) | Connect an API or a database, the checks of each call, procedures |
+| [Operating Escale](guides/operating.md) | HTTPS, health, several instances, backups, updates, master key |
+| [Developing Escale](guides/development.md) | Run it from the sources, checks, tests, conventions, releases |
 
 ## References
 

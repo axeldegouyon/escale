@@ -113,7 +113,7 @@ package "Settings" #F3E5F5 {
     * instance_name : text
     public_base_url : text
     * default_language : language_code
-    * languages : language_code[]
+    * languages : text[]
     * cors_allowed_origins : text[]
     * ticket_number_prefix : text
     * attachments_to_ai : boolean
@@ -192,8 +192,12 @@ package "LLM access" #EDE7F6 {
     --
     * provider_id : uuid <<FK>>
     * model : text
+    input_price_micros : bigint
+    output_price_micros : bigint
     fallback_provider_id : uuid <<FK>>
     fallback_model : text
+    fallback_input_price_micros : bigint
+    fallback_output_price_micros : bigint
     * updated_at : timestamptz
   }
   entity llm_usage_daily {
@@ -418,6 +422,7 @@ package "Agents and conversations" #E0F7FA {
     * name : text
     transcript : jsonb
     persona : jsonb
+    customer : jsonb
     * recorded_results : jsonb
     * expectations : jsonb
     created_by : uuid <<FK>>
@@ -448,7 +453,7 @@ package "Knowledge" #E8F5E9 {
     * id : uuid <<PK>>
     --
     * collection_id : uuid <<FK>>
-    external_ref : text <<unique>>
+    external_ref : text <<unique with language>>
     * language : language_code
     * title : text
     * body_markdown : text

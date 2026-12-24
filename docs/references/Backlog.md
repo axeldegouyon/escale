@@ -21,15 +21,15 @@ As the operator, I want Escale Core as one container image, and the quick start 
 - Given a fresh 1 vCPU, 1 GB server with Docker, when `docker compose up` runs, then the Core, the Web template and PostgreSQL start and the Core's health endpoint answers within 5 minutes.
 - Given the Core image, when it runs, then it serves the API, the live streams and the MCP endpoint only: no HTML page and no static files.
 - Given the server started without a database URL, when it boots, then it exits with a clear message and a non-zero code.
-- Given a dependency that declares an install script, when it is added, then `pnpm install` fails until the script is explicitly allowed or denied.
+- Given a dependency that declares an install script, when it is added, then `npm install` fails until the script is explicitly allowed or denied.
 - Given a package version published less than 7 days ago, when the lockfile is resolved, then that version is not installed.
 
 The server is written in TypeScript on Node.js, like the SDK and the Web template.
 
 | | |
 |---|---|
-| Technical | Pnpm workspace with the Core (`core/server`, `core/sdk`) and the Web template (`template/*`) as separate packages; the server runs its TypeScript directly on Node.js (type stripping), checked by `tsc --noEmit` in CI; multi-stage Dockerfile, minimal Node.js image; the Web template has its own image (US-46). |
-| Security | Runs as a non-root user on a read-only file system with the Node.js permission model on; no debug endpoints in release builds; the supply-chain settings of `pnpm-workspace.yaml` (no build scripts, 7-day release age, trust policy, no exotic sources) in place from the first commit; lockfile frozen in CI and in the image build; `pnpm audit --prod` in CI. |
+| Technical | npm workspace with the Core (`core/server`, `core/sdk`) and the examples; the Web template lives in its own repository, `escale-web-template`; the server runs its TypeScript directly on Node.js (type stripping), checked by `tsc --noEmit` in CI; multi-stage Dockerfile, minimal Node.js image; the Web template has its own image (US-46). |
+| Security | Runs as a non-root user on a read-only file system with the Node.js permission model on; no debug endpoints in release builds; the supply-chain settings of `.npmrc` (no install scripts unless allowed, 7-day release age, packages from the registry only) in place from the first commit; lockfile frozen in CI and in the image build; `npm audit --omit=dev` in CI. |
 | Priority | Must |
 | Depends on | – |
 
@@ -566,7 +566,7 @@ As an administrator, I want to write procedures for the requests that matter (re
 | | |
 |---|---|
 | Technical | Procedures belong to a profile version; the runtime picks the procedure by a cheap classification of the request, then injects its steps; rules are declarative conditions (comparisons, and, or, dates, lists) over the arguments, the customer's attributes (US-13) and the results of earlier calls in the run, evaluated by a `ProcedurePolicy` step of the gateway, with no code execution. |
-| Security | Rules can only add restrictions on top of the tool's own policy and the security floors. |
+| Security | Rules can only add restrictions on top of the tool's own policy and the security floors; they hold even when the model follows another procedure or none. |
 | Priority | Must |
 | Depends on | US-20, US-30 |
 

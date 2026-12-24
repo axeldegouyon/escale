@@ -3,8 +3,8 @@
 ' Architecture: modular monolith, every tool call goes through ToolGateway.
 ' Reading order, left to right: composition root -> presentation -> application -> domain <- infrastructure.
 ' Arrows from application services to domain ports are omitted: each dependency is the type of a field.
-' Built-in and client connectors reach ToolGateway through its connector map, wired by Main: no arrow.
-' Application dependencies form no cycle, so Main can wire them by constructor.
+' SettingsReader, AuditService, Clock and Logger are used almost everywhere: their arrows are omitted.
+' Application dependencies form no cycle, so createApplication wires them by constructor.
 
 left to right direction
 skinparam linetype polyline
@@ -47,628 +47,704 @@ package "Clients  (outside the Core server, all equal)" as CL #FFF3E0 {
   class McpClient <<outside MCP client, staff token or API key>>
 }
 
-package "Composition root  (core/server/src/main.ts)" as C #F3E5F5 {
-  class Main <<Dependency Injection>> {
-    +main()
-    -wire(cfg: Config): App
+package "Composition root  (core/server/src/composition.ts, main.ts, cli.ts)" as C #F3E5F5 {
+  class createApplication <<Dependency Injection>> {
+    +wires every class below by its constructor
+    +prepare(): migrations, new master key, built-in tools
   }
 }
 
 package "Presentation  (src/rest, src/mcp)   TB1: untrusted input" as P #E3F2FD {
-  class Router {
-    +fetch(request): Response
+  class createRouter <<Hono, built from the contract>> {
+    +request ID, access log, security headers, CORS
+    +body limit, rate limits, authentication
+    +access rules, validation of each operation
+    +problems (RFC 9457), SSE streams
+    +/healthz, /readyz
   }
-  class Middleware <<Chain of Responsibility>> {
-    +requestId(next)
-    +accessLog(next)
-    +recover(next)
-    +securityHeaders(next)
-    +limitBody(next)
-    +validateRequest(next)
-    +rateLimit(next)
-    +cors(next)
-    +bearerAuth(operation security, next)
-    +apiKeyAuth(scope, next)
+  class agentHandlers <<Handlers>> {
+    11 operations
   }
-  class HealthHandler {
-    +getHealth()
-    +getReadiness()
+  class chatHandlers <<Handlers>> {
+    12 operations
   }
-  class AuthHandler {
-    +createStaffSession / stepUp
-    +acceptStaffInvitation
-    +createCustomerSession / createVisitorSession
-    +refreshSession / revokeSession
+  class knowledgeHandlers <<Handlers>> {
+    18 operations
   }
-  class StaffHandler {
-    +listStaff / createStaff
-    +updateStaff / createStaffInvitation
+  class publicHandlers <<Handlers>> {
+    4 operations
   }
-  class ConversationHandler {
-    +createConversation(c)
-    +postMessage(c)
-    +answerResolution(c) / rateAnswer(c)
-    +sendContactRequest(c)
+  class reportHandlers <<Handlers>> {
+    12 operations
   }
-  class ActionHandler {
-    +getAction(c)
-    +confirm(c) / cancel(c)
-    +approve(c) / reject(c)
+  class sessionHandlers <<Handlers>> {
+    12 operations
   }
-  class TicketHandler {
-    +create(c) / list(c) / get(c)
-    +reply(c) / note(c) / assign(c)
-    +transition(c) / merge(c) / rate(c)
-    +savedReplies(c)
+  class settingsHandlers <<Handlers>> {
+    26 operations
   }
-  class AttachmentHandler {
-    +upload(c) / download(c)
+  class staffHandlers <<Handlers>> {
+    7 operations
   }
-  class ToolHandler {
-    +connectors / dataPolicies
-    +tools / versions
-    +publish(c) / testRun(c)
+  class ticketHandlers <<Handlers>> {
+    27 operations
   }
-  class AgentProfileHandler {
-    +profiles / versions / publish(c)
-    +preview(c) / simulations(c)
+  class toolHandlers <<Handlers>> {
+    18 operations
   }
-  class KnowledgeHandler {
-    +collections / documents
-    +import(c) / suggestions
-  }
-  class AdminHandler {
-    +settings / providers / webhooks
-    +apiKeys / audit
-    +reports / topics
-  }
-  class PrivacyHandler {
-    +export(c) / erase(c)
-  }
-  class EventStreamHandler <<SSE>>
-  class McpHandler <<MCP, stateless>> {
-    +handle(request): Response
-  }
-  class ProcedureHandler {
-    +procedures / drafts
-  }
+  class McpEndpoint <<MCP, stateless>>
 }
 
 package "Application  (src/app)" as A #E8F5E9 {
-    class AgentService <<Facade>> {
-      -runner: AgentRunner
-      -conversations: ConversationService
-      -actions: ActionService
-      -tickets: TicketService
-      +handleMessage(principal, state, text): AsyncIterable<RunEvent>
-      +confirm(principal, actionID, state): AsyncIterable<RunEvent>
-      +resume(actionID)
-      +workOnTicket(ticketID)
+  interface JobHandler <<Command>> {
+    +handle(job)
+  }
+  package "Agents and models" as AG #E8F5E9 {
+    class ActionDecisionService {
+      -uses StaffRepository, CustomerRepository, ApiKeyRepository
+      -uses CounterRepository, UnitOfWork
+      +get(), card(), confirm(), cancel()
+      +approve(), reject()
     }
     class AgentRunner {
-      -router: ModelRouter
-      -context: ContextBuilder
-      -guards: GuardPipeline
-      -gateway: ToolGateway
-      -procedures: ProcedureService
-      -insights: InsightService
-      -runs: AgentRunRepository, ticket runs only
-      +run(run: AgentRun): AsyncIterable<RunEvent>
+      +run()
+    }
+    class AgentService <<Facade>> {
+      -uses ProfileRepository, TopicRepository, TicketRepository
+      -uses SettingsRepository, CounterRepository
+      +turn(), countResolved()
     }
     class ContextBuilder {
-      +build(profile, conversation, principal): Prompt
-    }
-    class GuardPipeline <<Chain of Responsibility>> {
-      -input: InputGuard[]
-      -output: OutputGuard[]
-      -models: ModelRouter
-      +checkInput(text): GuardResult
-      +checkOutput(sentence, context): GuardResult
-    }
-    class ModelRouter <<Strategy selector>> {
-      -providers: Map<Task, LLMProvider>
-      +forTask(task: Task): LLMProvider
-    }
-    class AgentProfileService {
-      -profiles: AgentProfileRepository
-      -simulations: SimulationRepository
-      -audit: AuditService
-      +saveDraft(profile)
-      +publish(id, override?): needs passing results
-      +forAudience(audience): AgentProfile
+      +systemPrompt(), messages()
     }
     class ConversationService {
-      -box: SecretBox
-      -tickets: TicketService
-      +start(principal): Conversation
-      +seal(conversation): SealedState
-      +open(state, principal): Conversation
-      +askResolution(conversation)
-      +answerResolution(conversation, yes)
-      +rate(customer, messageID, helpful, comment)
+      -uses ProfileRepository, TicketRepository, CounterRepository
+      -uses EventPublisher, SecretBox
+      +start(), send(), decide(), clientToolResult()
+      +resolve(), handOver(), rate()
+    }
+    class OutputGuard <<checks each sentence>> {
+      +allow(), accepts()
+    }
+    class AgentProfileService {
+      -uses ProfileRepository, ToolRepository, KnowledgeRepository
+      -uses TicketRepository, UnitOfWork
+      +versions(), published(), get(), saveDraft()
+      +publish(), ensureDefaults()
     }
     class SimulationService {
-      -runner: AgentRunner
-      -results: SimulationRepository
-      +runSuite(draft): SimulationReport
-      +simulateCustomer(persona, draft)
+      -uses SimulationRepository, ProfileRepository
+      +list(), results(), save(), delete()
+      +run()
     }
-    class ProcedureService {
-      -procedures: ProcedureRepository
-      -models: ModelRouter
-      +saveDraft(p)
-      +match(conversation): Procedure
+    class TicketAgentService {
+      -uses ProfileRepository, TicketRepository, CustomerRepository
+      -uses JobQueue
+      +requestDraft(), dropDraft(), actionsOf()
     }
+    class ModelRouter <<Strategy selector>> {
+      -uses LlmConfigRepository, LLMProvider, CounterRepository
+      -uses EventPublisher, UnitOfWork, SecretBox
+      +forTask(), embedder(), taskModel(), assertBudget()
+      +usage(), listProviders(), taskModels(), createProvider()
+      +updateProvider(), deleteProvider(), testModel(), setTaskModel()
+      +removeTaskModel()
+    }
+    class RequestClassifier {
+      +classify()
+    }
+  }
   package "Tools   the security boundary" as TL #FFEBEE {
-    class ToolGateway <<Facade>> {
-      -registry: ToolRepository
-      -policies: ToolPolicy[]
-      -connectors: Map<ConnectorKind, ToolConnector>
-      -assertions: PrincipalAssertions
-      -actions: ActionService
-      -audit: AuditService
-      +listTools(principal, profile?): ToolView[]
-      +callTool(principal, run?, name, args): ToolOutcome
-      +execute(action: PendingAction): ToolOutcome
-      +testRun(def, testPrincipal, args): ToolOutcome
-    }
     interface ToolPolicy <<Chain of Responsibility>> {
-      +before(call: ToolCallContext): PolicyVerdict
-      +after(call, result): PolicyVerdict
+      +before(call), after(call, result): verdict
     }
+    class ActionService {
+      -uses PendingActionRepository, UnitOfWork, JobQueue
+      -uses SecretBox, EventPublisher
+      +propose(), get(), find(), list()
+      +argumentsOf(), confirm(), cancel(), approve()
+      +reject(), withdraw(), finish()
+    }
+    class AuditService {
+      -uses AuditLog
+      +record(), recordToolCall(), list(), listToolCalls()
+    }
+    class BuiltinConnector <<Strategy, built-in tools>> {
+      +register(), list(), invoke(), preview()
+      +rehearse()
+    }
+    class DataPolicyService {
+      -uses ConnectorRepository, DataPolicyRepository, ToolRepository
+      -uses SchemaIntrospector, UnitOfWork
+      +introspect(), suggest(), list(), get()
+      +review(), saveDraft(), publish(), checkSchemas()
+      +checkConnector()
+    }
+    class OwnershipPolicy <<after the connector>>
+    class OutputPolicy <<after the connector>>
     class VisibilityPolicy
     class BindingPolicy
     class SchemaPolicy
     class LimitPolicy
-    class ProcedurePolicy {
-      -rules: RuleEvaluator
-    }
+    class ProcedurePolicy
     class ConfirmationPolicy
-    class OwnershipPolicy <<after the connector>>
-    class OutputPolicy <<after the connector>>
     class RuleEvaluator <<Interpreter, closed operator set>> {
-      +evaluate(rule, facts): boolean
+      +evaluate()
     }
-    class ActionService {
-      -actions: PendingActionRepository
-      -tx: UnitOfWork
-      -jobs: JobQueue
-      +propose(call, args): PendingAction
-      +confirm(principal, id) / cancel(principal, id)
-      +approve(staff, id) / reject(staff, id)
-      +expire(id)
+    class ToolGateway <<Facade>> {
+      -uses ToolRepository, ToolConnector, CounterRepository
+      -uses SecretBox
+      +listTools(), callTool(), clientResult(), execute()
+      +card(), testRun()
     }
     class ToolService {
-      -tools: ToolRepository
-      -audit: AuditService
-      +saveDraft(def) / publish(toolID, version)
+      -uses ToolRepository, ConnectorRepository, DataPolicyRepository
+      -uses SecretBox, UnitOfWork
+      +list(), publishedVersions(), findVersion(), get()
+      +findByName(), saveDraft(), publish(), setEnabled()
+      +problemsOf(), listConnectors(), getConnector(), createConnector()
+      +updateConnector(), syncBuiltins()
     }
-    class DataPolicyService {
-      -tools: ToolRepository
-      -schemas: SchemaIntrospector
-      -audit: AuditService
-      +saveDraft(policy) / publish(id)
-      +checkSchemas(): disables outdated tools
-    }
-    class ClientConnector <<Strategy, implements ToolConnector>> {
-      +invoke(...): client_tool event, SDK answers
-    }
-    class BuiltinConnector <<Strategy, implements ToolConnector>> {
-      -support: BuiltinSupportTools
-      -admin: BuiltinAdminTools
-    }
-    class BuiltinSupportTools {
-      +create_ticket / list_my_tickets / get_ticket
-      +add_ticket_message / request_handover
-      +mark_resolved / search_knowledge / contact_support
-      +send_email: no-reply, bound recipient
-    }
-    class BuiltinAdminTools {
-      +tickets, assign, merge_tickets, approvals, overdue
-      +invite staff, usage, resolution, topics
-      +drafts of tools, data policies, procedures,
-      profiles, documents, settings: no publish
-    }
-  }
-  class TicketService {
-    -tx: UnitOfWork
-    -tickets: TicketRepository
-    -attachments: AttachmentService
-    -events: EventPublisher
-    +create(cmd, conversation?): Ticket
-    +reply(ticketID, author, body, files): Message
-    +transition(ticketID, to: TicketStatus, actor)
-    +assign(ticketID, staff) / merge(from, into)
-    +rate(customer, ticketID, helpful, comment)
-    +inbox(filter): Page
-  }
-  class HandoverService {
-    -tickets: TicketService
-    -notifications: NotificationService
-    -captcha: CaptchaVerifier
-    +handOver(conversation, reason, summary): Ticket
-    +contactSupport(email, message, captchaToken)
-  }
-  class KnowledgeService {
-    -documents: KnowledgeRepository
-    -index: SearchIndex
-    -models: ModelRouter
-    -jobs: JobQueue
-    +saveDocument(d)
-    +search(query, lang, collections): Passage[]
-    +suggestFromTickets()
-    +reindex(model)
-  }
-  class AuthService {
-    -sessions: SessionRepository
-    -hasher: PasswordHasher
-    -tokens: AccessTokens
-    +login(email, password, totp?): Tokens
-    +refresh(refreshToken): Tokens
-    +stepUp(principal, proof): Tokens
-    +authenticate(accessToken): Principal
-    +authenticateKey(apiKey): Principal
-    +createKey(scopes) / revokeKey(id)
-  }
-  class StaffService
-  class CustomerIdentityService {
-    -verifier: HostTokenVerifier
-    -captcha: CaptchaVerifier
-    -customers: CustomerRepository
-    -sessions: SessionRepository
-    -tokens: AccessTokens
-    +sessionFromHostToken(token): Tokens
-    +startVisitor(captchaToken): AccessToken, nothing stored
-  }
-  class AttachmentService {
-    -storage: FileStorage
-    -scanner: MalwareScanner
-    -attachments: AttachmentRepository
-    +store(owner, upload): Attachment
-    +open(actor, id): stream
-  }
-  class AuditService {
-    -log: AuditLog
-    +record(actor, action, target, diff)
-    +recordToolCall(call, outcome)
-  }
-  class SettingsService
-  class ReportService {
-    +resolutionRate(filter)
+    class supportTools <<built-in tools>>
+    class adminTools <<built-in tools>>
+    class draftTools <<built-in tools, never publish>>
   }
   class InsightService {
-    -models: ModelRouter
-    +countTopic(run)
-    +suggestTopics()
+    -uses TopicRepository, TicketRepository, CounterRepository
+    -uses UnitOfWork
+    +list(), figures(), create(), update()
+    +merge(), suggest()
+  }
+  class ReportService {
+    -uses CounterRepository, ReportRepository
+    +report(), resolution()
+  }
+  class SettingsReader <<short cache>> {
+    -uses SettingsRepository
+    +current(), forget()
+  }
+  class SettingsService {
+    -uses SettingsRepository, EmailDnsChecker, FileStorage
+    -uses SecretBox, UnitOfWork
+    +general(), email(), host(), theme()
+    +updateGeneral(), updateEmail(), updateHost(), updateTheme()
+    +setLogo(), logo(), checkEmailDomain()
   }
   class LiveUpdateService {
-    -broker: RealtimeBroker
-    +subscribe(actor, channel): AsyncIterable<Event>
+    -uses RealtimeBroker
+    +ticket(), inbox()
   }
   class NotificationService <<Observer>> {
-    -email: EmailSender
-    +send(notification)
+    -uses EmailRepository, EmailSender, SettingsRepository
+    -uses StaffRepository, CustomerRepository, TicketRepository
+    -uses EventPublisher, JobQueue, UnitOfWork
+    +list(), contactSupport(), sendFromTool(), sendTest()
   }
   class WebhookService <<Observer>> {
-    -sender: WebhookSender
+    -uses WebhookRepository, WebhookSender, JobQueue
+    -uses SecretBox, UnitOfWork
+    +list(), create(), update(), delete()
+    +sendTest(), deliveries()
   }
-  class PrivacyService
-  class RetentionService
-  class TicketDeadlineService {
-    -tickets: TicketService
-    +solveQuiet(id) / close(id) / markOverdue(id)
+  class AttachmentService {
+    -uses AttachmentRepository, TicketRepository, EncryptedFileStorage
+    -uses MalwareScanner, SecretBox, JobQueue
+    -uses UnitOfWork
+    +maxBytes(), upload(), attach(), ofTicket()
+    +find(), createLink(), openLink(), read()
+    +delete()
   }
-  interface JobHandler <<Command>> {
-    +handle(job: Job)
+  class AuthService {
+    -uses StaffRepository, CustomerRepository, SessionRepository
+    -uses ApiKeyRepository, OneTimeTokenRepository, PasswordHasher
+    -uses AccessTokens, SecretBox, UnitOfWork
+    +login(), stepUp(), assertStepUp(), openCustomerSession()
+    +refresh(), revoke(), authenticate(), authenticateKey()
+    +createKey(), listKeys(), revokeKey(), acceptInvitation()
+    +changePassword(), startTotp(), confirmTotp(), disableTotp()
+    +mustEnrollTotp()
+  }
+  class CustomerIdentityService {
+    -uses HostTokenVerifier, CaptchaVerifier, CustomerRepository
+    -uses SettingsRepository, AccessTokens, SecretBox
+    +sessionFromHostToken(), startVisitor(), assertHuman(), find()
+    +search()
+  }
+  class StaffService {
+    -uses StaffRepository, SessionRepository, OneTimeTokenRepository
+    -uses UnitOfWork
+    +list(), find(), createSetupLink(), create()
+    +createInvitation(), update()
   }
   class JobRunner <<Command invoker>> {
-    -store: JobStore
-    -handlers: Map<JobKind, JobHandler>
-    +run()
+    -uses JobStore
+    +start(), stop(), runOnce()
+  }
+  class KnowledgeService {
+    -uses KnowledgeRepository, SearchIndex, JobQueue
+    -uses UnitOfWork
+    +collections(), createCollection(), updateCollection(), deleteCollection()
+    +documents(), document(), import(), updateDocument()
+    +deleteDocument(), search(), gaps(), dropGap()
+    +suggestions(), acceptSuggestion(), dropSuggestion(), indexStatus()
+    +startReindex()
+  }
+  class SuggestionService {
+    -uses KnowledgeRepository, TicketRepository
+    +suggest()
+  }
+  class PrivacyService {
+    -uses PrivacyRepository, CustomerRepository, TicketRepository
+    -uses AttachmentRepository, EncryptedFileStorage, JobQueue
+    -uses UnitOfWork
+    +request(), get(), archive(), deleteExpiredArchives()
+  }
+  class RetentionService {
+    -uses RetentionRepository, TicketRepository, AttachmentRepository
+    -uses JobQueue
+    +schedule(), deleteOldData()
+  }
+  class HandoverService {
+    -uses CounterRepository
+    +handOver(), saveNewMessages()
+  }
+  class TicketDeadlineService
+  class TicketService {
+    -uses TicketRepository, StaffRepository, CounterRepository
+    -uses EventPublisher, JobQueue, UnitOfWork
+    +create(), addTranscript(), find(), findByNumber()
+    +details(), list(), counts(), labelOf()
+    +replyAsCustomer(), replyAsStaff(), replyAsAgent(), sendDraft()
+    +dropDraft(), postSystemMessage(), transition(), solve()
+    +handOver(), assign(), update(), merge()
+    +rate(), autoSolve(), autoClose(), markOverdue()
+    +categories(), saveCategory(), savedReplies(), saveReply()
+    +deleteReply(), renderReply(), addEvent()
   }
 }
 
 package "Domain  (src/domain)" as D #FFF8E1 {
   package "Ports (interfaces owned by the domain)" as DP #FFF8E1 {
-    interface ToolConnector <<Strategy>> {
-      +invoke(def, args, assertion, idempotencyKey): ConnectorResult
+    interface SettingsRepository <<Repository>>
+    interface AuditLog {
+      +append(), appendToolCall(), list(), listToolCalls()
     }
-    interface SchemaIntrospector {
-      +snapshot(connector): SchemaSnapshot, with grants
+    interface CounterRepository <<Repository>>
+    interface ReportRepository <<Repository>>
+    interface ProfileRepository <<Repository>>
+    interface TopicRepository <<Repository>>
+    interface SimulationRepository <<Repository>>
+    interface EmailRepository <<Repository>>
+    interface EmailSender {
+      +send()
     }
-    interface PrincipalAssertions {
-      +sign(principal, tool, connector): string
+    interface EmailDnsChecker {
+      +check()
     }
-    interface ToolRepository <<Repository>>
-    interface ProcedureRepository <<Repository>>
-    interface PendingActionRepository <<Repository>>
-    interface AgentRunRepository <<Repository>>
-    interface AgentProfileRepository <<Repository>>
-    interface TicketRepository <<Repository>>
-    interface KnowledgeRepository <<Repository>>
-    interface OtherRepositories <<Repository>> {
-      Customer, Staff, Session, APIKey, Settings,
-      LLMProvider, Usage, Simulation, Topic, Attachment,
-      Rating, Contact, EmailLog, Webhook, Privacy
-    }
-    interface UnitOfWork <<Unit of Work>> {
-      +withinTx(fn)
-    }
-    interface EventPublisher {
-      +publish(events)
-    }
-    interface JobQueue {
-      +enqueue(job: NewJob)
-    }
-    interface JobStore {
-      +claim(kinds, lease): Job
-      +complete / retry(delay) / fail
-    }
-    interface SearchIndex {
-      +upsert(chunks, model)
-      +query(text, vector | null, lang, collections, k): Passage[]
-    }
-    interface RealtimeBroker {
-      +notify(channel, payload)
-      +subscribe(channel): AsyncIterable<Event>
-    }
-    interface LLMProvider <<Strategy>> {
-      +chatStream(req with tools): AsyncIterable<Delta>
-      +structured(req, schema): JSON
-      +embed(texts): Vector[]
-      +capabilities(): Capabilities
-    }
-    interface AuditLog
-    interface HostTokenVerifier {
-      +verify(token): HostClaims
+    interface WebhookRepository <<Repository>>
+    interface WebhookSender {
+      +send()
     }
     interface FileStorage {
-      +put / get / delete
+      +put(), get(), delete()
     }
-    interface MalwareScanner
-    interface EmailSender
-    interface WebhookSender
-    interface DNSResolver
+    interface EncryptedFileStorage {
+      +store(), read(), delete()
+    }
+    interface MalwareScanner {
+      +isClean()
+    }
+    interface AttachmentRepository <<Repository>>
+    interface StaffRepository <<Repository>>
+    interface CustomerRepository <<Repository>>
+    interface SessionRepository <<Repository>>
+    interface ApiKeyRepository <<Repository>>
+    interface OneTimeTokenRepository <<Repository>>
+    interface HostTokenVerifier {
+      +verify()
+    }
+    interface KnowledgeRepository <<Repository>>
+    interface SearchIndex {
+      +replaceChunks(), search(), indexes(), createIndex()
+      +activate(), deleteIndex(), missing(), progress()
+      +saveVectors()
+    }
+    interface LlmConfigRepository <<Repository>>
+    interface LLMProvider {
+      +chatStream(), structured(), embed()
+    }
+    interface UnitOfWork {
+      +withinTx()
+    }
     interface Clock {
-      +now(): Time
+      +now()
     }
-    interface CaptchaVerifier
+    interface EventPublisher {
+      +publish()
+    }
+    interface JobQueue {
+      +enqueue()
+    }
+    interface JobStore {
+      +claim(), complete(), retry(), fail()
+    }
+    interface RealtimeBroker {
+      +notify(), subscribe()
+    }
     interface SecretBox {
-      +seal(plain, context) / open(enc, context)
+      +seal(), open(), hash()
     }
     interface AccessTokens {
-      +issue(claims) / verify(token, audience)
+      +issue(), verify()
     }
     interface PasswordHasher {
-      +hash(password) / verify(hash, password)
+      +hash(), verify()
+    }
+    interface CaptchaVerifier {
+      +verify()
+    }
+    interface PrivacyRepository <<Repository>>
+    interface RetentionRepository <<Repository>>
+    interface TicketRepository <<Repository>>
+    interface ConnectorRepository <<Repository>>
+    interface DataPolicyRepository <<Repository>>
+    interface ToolRepository <<Repository>>
+    interface PendingActionRepository <<Repository>>
+    interface SchemaIntrospector {
+      +snapshot()
+    }
+    interface PrincipalAssertions {
+      +sign()
+    }
+    interface ToolConnector {
+      +invoke(), preview(), rehearse()
     }
   }
-  package "Model" as DM #FFFDE7 {
-    class Principal <<who asks, fixed per run>> {
-      -kind: visitor | customer | staff | api_key
-      -id: ID
-      -customerExternalID?: string
-      -attributes?: CustomerAttributes
-      -email?: Email
-      -role?: Role
-      -authTime?: Time
-      +claim(path): string
+  package "Model  (types; the functions next to them hold the rules)" as DM #FFFDE7 {
+    class Principal <<who asks, fixed for a run>>
+    class VisitorPrincipal {
+      kind: 'visitor'
     }
-    class ToolDefinition <<immutable version>> {
-      -name: string
-      -audiences: Audience[]
-      -roles: Role[]
-      -risk: read | write | destructive
-      -confirmation: Confirmation
-      -inputSchema / outputSchema: JSONSchema
-      -bindings: Binding[]
-      -ownership?: OwnershipCheck
-      -outputFields: JSONPointer[]
-      +viewFor(principal): ToolView
-      +annotations(): McpAnnotations
-      +canPublish(): Verdict
+    class CustomerPrincipal {
+      kind: 'customer'
+      externalId: string
+      email: string | null
+      name: string | null
+      attributes: CustomerAttributes
+      sessionId?: ID
     }
-    class PendingAction <<State>> {
-      -toolVersionID: ID
-      -requester: Principal
-      -runID?: ID
-      -ticketID?: ID
-      -arguments?: Encrypted, cleared at the end
-      -argumentsHash: Hash
-      -rowHash?: Hash
-      -status: PendingActionStatus
-      -idempotencyKey: UUID
-      -expiresAt: Time
-      +confirm(principal, now)
-      +approve(staff, now) / reject(actor, now)
-      +expire(now)
+    class StaffPrincipal {
+      kind: 'staff'
+      role: Role
+      email: string
+      name: string
+      authTime: number
+      sessionId?: ID
     }
-    enum PendingActionStatus {
-      PROPOSED
-      CONFIRMED
-      AWAITING_APPROVAL
-      APPROVED
-      EXECUTED
-      REJECTED
-      EXPIRED
-      FAILED
+    class ApiKeyPrincipal {
+      kind: 'api_key'
+      name: string
+      scopes: ApiScope[]
     }
-    class DataPolicy <<versioned, per connector>> {
-      -resources: Resource[]
-      +scopeFor(resource, principal): RowScope
-      +columnsFor(resource, principal, op): Column[]
-      +canPublish(snapshot): Verdict
+    class ToolDefinition {
+      id: ID
+      toolId: ID
+      name: string
+      kind: ToolKind
+      connectorId: ID | null
+      version: number
+      createdAt: Date
+      publishedAt: Date | null
     }
-    class Procedure <<versioned with its profile>> {
-      -trigger: string
-      -steps: Step[]
-      -allowedTools: Map<Step, ToolID[]>
-      -rules: Rule[]
+    class ToolSpec {
+      title: string
+      description: string
+      audiences: Audience[]
+      roles: Role[]
+      risk: Risk
+      confirmation: Confirmation
+      confirmationTemplate: Localized<ConfirmationTemplate> | null
+      inputSchema: JsonSchema
+      outputSchema: JsonSchema | null
+      bindings: Binding[]
+      ownership: OwnershipCheck | null
+      outputFields: string[]
+      redactedFields: string[]
+      rateLimitPerMinute: number
+      ... 4 more fields
     }
-    class AgentProfile <<versioned>> {
-      -audience: Audience
-      -systemPrompt: string
-      -tools: ToolID[]
-      -collections: CollectionID[]
-      -limits: RunLimits
-      -procedures: Procedure[]
-      -handoverRules: Rule[]
+    class PendingAction {
+      id: ID
+      toolVersionId: ID
+      customerId: ID | null
+      staffId: ID | null
+      apiKeyId: ID | null
+      runId: ID | null
+      ticketId: ID | null
+      status: PendingActionStatus
+      argumentsEncrypted: Buffer | null
+      argumentsHash: Buffer
+      rowHash: Buffer | null
+      needsApproval: boolean
+      needsStepUp: boolean
+      idempotencyKey: string
+      ... 7 more fields
     }
-    class AgentRun <<State>> {
-      -principal: Principal
-      -ticketID?: ID, stored only with one
-      -status: AgentRunStatus
-      -steps: number
-      -tainted: boolean
-      +markTainted()
+    class ActionCard {
+      id: ID
+      toolName: string
+      title: string
+      body: string
+      details: { label: string
+      changes: ActionChange[]
+      risk: 'read' | 'write' | 'destructive'
+      status: PendingActionStatus
+      needsApproval: boolean
+      needsStepUp: boolean
+      ticketId: ID | null
+      requestedBy: 'visitor' | 'customer' | 'staff' | 'api_key'
+      rejectedReason: string | null
+      expiresAt: Date
+      ... 1 more fields
     }
-    enum AgentRunStatus {
-      RUNNING
-      AWAITING_CONFIRMATION
-      DONE
-      FAILED
+    class DataPolicy {
+      id: ID
+      connectorId: ID
+      version: number
+      customerTable: string
+      customerKeyColumn: string
+      schemaSnapshot: SchemaSnapshot
+      resources: DataResource[]
+      createdAt: Date
+      publishedAt: Date | null
     }
-    class Conversation <<State, sealed and held by the client>> {
-      -principal: Principal
-      -profileVersionID: ID
-      -messages: Message[]
-      -toolResults: ToolOutcome[]
-      -ticketID?: ID
-      -tainted: boolean
-      -status: ConversationStatus
-      -resolution?: Resolution
-      -expiresAt: Time
-      +askResolution(now)
-      +close(resolution, now)
+    class DataResource {
+      id: ID
+      tableName: string
+      label: string
+      description: string
+      scope: 'owned' | 'public' | 'staff'
+      ownershipPath: OwnershipHop[] | null
+      protected: boolean
+      operations: Partial<Record<Audience, DataOperation[]>>
+      columns: PolicyColumn[]
+      redactedColumns: string[]
     }
-    enum ConversationStatus {
-      ACTIVE
-      ASKING_RESOLUTION
-      CLOSED
+    class Procedure {
+      id: ID
+      name: string
+      trigger: string
+      steps: ProcedureStep[]
+      rules: ProcedureRule[]
+      position: number
+      enabled: boolean
     }
-    class Message {
-      -author: AuthorKind
-      -visibility: Visibility
-      -body: string
-      -runID?: ID
+    class ProcedureRule {
+      tool: string
+      condition: Condition
+      message: string
+      onRefusal: 'explain' | 'handover'
     }
-    class Ticket <<Aggregate root>> {
-      -number: string
-      -customerID?: ID, cleared on erasure
-      -messages: Message[]
-      -status: TicketStatus
-      -handoverReason?: string
-      +reply(author, body, files)
-      +transition(to, actor)
+    class AgentProfile {
+      id: ID
+      profileId: ID
+      audience: Audience
+      version: number
+      name: string
+      systemPrompt: string
+      modelTask: string
+      maxSteps: number
+      maxTokensPerTurn: number
+      handoverRules: HandoverRule[]
+      autonomousTicketCategories: string[]
+      toolIds: ID[]
+      collectionIds: ID[]
+      procedures: Procedure[]
+      ... 3 more fields
     }
-    class TicketStatus <<State>> {
-      OPEN
-      WAITING_FOR_CUSTOMER
-      SOLVED
-      CLOSED
-      +canMoveTo(next, actor, now): boolean
+    class Conversation {
+      id: ID
+      profileVersionId: ID
+      language: Language
+      status: ConversationStatus
+      resolution: Resolution | null
+      messages: ConversationMessage[]
+      results: ToolResults
+      runs: AgentRunSummary[]
+      procedure: { name: string
+      topicId: ID | null
+      topicCounted: boolean
+      ticketId: ID | null
+      tainted: boolean
+      actions: Record<ID, { callId: string
+      ... 5 more fields
     }
-    enum AuthorKind {
-      CUSTOMER
-      SUPPORT
-      AI_AGENT
+    class Ticket {
+      id: ID
+      number: number
+      customerId: ID | null
+      categoryId: ID
+      status: TicketStatus
+      subject: string | null
+      language: Language
+      channel: 'chat' | 'form' | 'api'
+      assigneeId: ID | null
+      topicId: ID | null
+      summary: string | null
+      handoverReason: string | null
+      previousTicketId: ID | null
+      mergedIntoId: ID | null
+      ... 10 more fields
+    }
+    class TicketMessage {
+      id: ID
+      ticketId: ID
+      authorKind: AuthorKind
+      authorStaffId: ID | null
+      authorName?: string | null
+      visibility: MessageVisibility
+      origin: MessageOrigin
+      body: string
+      runId: ID | null
+      aiSources: AnswerSource[] | null
+      createdAt: Date
     }
     class KnowledgeDocument {
-      -collectionID: ID
-      -language: Language
-      -status: DocumentStatus
+      id: ID
+      collectionId: ID
+      externalRef: string | null
+      language: Language
+      title: string
+      bodyMarkdown: string
+      sourceUrl: string | null
+      status: DocumentStatus
+      tags: string[]
+      publishedAt: Date | null
+      createdAt: Date
+      updatedAt: Date
     }
-    class StaffUser {
-      -email: Email
-      -role: Role
-      -passwordHash: PasswordHash
+    class Attachment {
+      id: ID
+      ticketId: ID | null
+      messageId: ID | null
+      customerId: ID | null
+      staffId: ID | null
+      fileName: string
+      mediaType: string
+      sizeBytes: number
+      sha256: Buffer
+      storageKey: string
+      keyEncrypted: Buffer
+      scanStatus: 'clean' | 'not_scanned'
+      createdAt: Date
     }
-    enum Role {
-      ADMIN
-      SUPPORT
+    class SimulationCase {
+      id: ID
+      audience: Audience
+      name: string
+      transcript: string[] | null
+      persona: Persona | null
+      recordedResults: Record<string, unknown>
+      customer?: SimulatedCustomer | undefined
+      expectations: SimulationExpectations
+      createdAt: Date
+      updatedAt: Date
     }
-    class Customer {
-      -externalID: string
-      -email?: Email
-      -attributes: CustomerAttributes
+    class Topic {
+      id: ID
+      name: string
+      description: string | null
+      status: 'suggested' | 'active' | 'merged' | 'dropped'
+      mergedIntoId: ID | null
+      createdAt: Date
     }
-    class APIKey {
-      -prefix: string
-      -scopes: Scope[]
+    class DomainEvent {
+      name: EventName
+      occurredAt: Date
+      data: { ticketId?: ID
     }
-    class Attachment
-    interface DomainEvent {
-      +name(): string
-      +occurredAt(): Time
+    class Job {
+      id: ID
+      kind: JobKind
+      payload: Record<string, unknown>
+      attempts: number
+      maxAttempts: number
+    }
+    enum PendingActionStatus {
+      proposed
+      confirmed
+      awaiting_approval
+      approved
+      executed
+      rejected
+      expired
+      failed
+    }
+    enum TicketStatus {
+      open
+      waiting_for_customer
+      solved
+      closed
+    }
+    enum ConversationStatus {
+      active
+      asking_resolution
+      closed
+    }
+    enum AgentRunStatus {
+      running
+      awaiting_confirmation
+      done
+      failed
     }
   }
 }
 
 package "Infrastructure  (src/infra)" as I #ECEFF1 {
   package "Connectors and webhooks   TB4: host app" as K #FFF3E0 {
-    class HttpConnector <<Adapter, undici>> {
-      -egress: EgressGuard
-      +invoke(...): mapped request, 10 s, 1 MB
-    }
-    class EgressGuard {
-      -allowedHosts: string[]
-      -allowPrivateNetwork: boolean
-      +checkResolvedAddress(ip): boolean
-    }
-    class DatabaseConnector <<Adapter, pg, read and write pools>> {
-      -builder: SqlBuilder
-      +invoke(...): scoped SQL, row lock, 3 s, 100 rows
-    }
-    class SqlBuilder <<Builder, identifiers from snapshot>> {
-      +select(resource, principal, filters)
-      +update(resource, principal, keys, changes)
-    }
-    class PgSchemaIntrospector <<Adapter, system catalogs>>
-    class HttpWebhookSender <<Adapter, undici>>
+    class DatabaseConnector <<Adapter, pg, read and write pools>>
+    class EgressGuard
+    class HttpConnector <<Adapter, undici>>
     class JwtPrincipalAssertions <<HS256, 60 s, key per connector>>
+    class PgSchemaIntrospector <<Adapter, system catalogs>>
+    class SqlBuilder <<Builder, identifiers from the policy>>
+    class HttpWebhookSender <<Adapter, undici>>
   }
   package "PostgreSQL   sensitive data" as PG #FFEBEE {
-    class PgRepositories <<one per repository port>>
-    class PgUnitOfWork
-    class PgOutboxPublisher <<Transactional Outbox>> {
-      writes jobs and NOTIFY in the caller's transaction
-    }
-    class PgJobQueue <<SKIP LOCKED>>
-    class PgSearchIndex <<full text + pgvector>>
-    class PgNotifyBroker <<LISTEN / NOTIFY>>
     class PgAuditLog <<append-only>>
-    class Migrations <<SQL files, advisory lock>>
-    class SecretReencryption <<at startup, *_encrypted columns>>
+    class Database <<Unit of Work, pool>>
+    class PgJobQueue <<SKIP LOCKED>>
+    class PgNotifyBroker <<LISTEN / NOTIFY>>
+    class PgOutboxPublisher <<Transactional Outbox>>
+    class PgSearchIndex <<full text + pgvector>>
+    class PgRepositories <<22 classes, one per repository port>>
+    class migrate <<SQL files, advisory lock>>
+    class reencryptSecrets <<at startup, *_encrypted columns>>
   }
   package "LLM providers   TB3: data leaves" as L #FFF3E0 {
-    class OpenAICompatibleProvider <<Adapter>> {
-      -baseURL: URL
-      -apiStyle: Responses | ChatCompletions
-    }
     class AnthropicCompatibleProvider <<Adapter>>
     class FallbackProvider <<Decorator>>
     class RedactingProvider <<Decorator>>
-    class MeteringProvider <<Decorator>> {
-      tokens, cost, budgets
-    }
+    class MeteringProvider <<Decorator>>
+    class OpenAICompatibleProvider <<Adapter>>
   }
   package "Files   sensitive data" as F #FFEBEE {
+    class ClamAvScanner
+    class EncryptingFileStorage <<Decorator>>
     class LocalFileStorage
     class S3FileStorage
-    class EncryptingFileStorage <<Decorator>>
-    class ClamAVScanner
   }
   package "Email   no-reply, outbound only" as E #ECEFF1 {
-    class SMTPEmailSender <<Adapter>>
-    class NetDNSResolver
+    class DnsEmailChecker
+    class SmtpEmailSender <<Adapter>>
   }
   package "Security, identity and time" as S #ECEFF1 {
-    class AESGCMSecretBox <<HKDF-derived keys>>
-    class Argon2idHasher <<node:crypto, bounded concurrency>>
-    class HMACAccessTokens <<HS256 JWT, auth_time>>
-    class JWTHostTokenVerifier
-    class SiteverifyCaptcha <<Adapter>>
+    class HttpCaptchaVerifier <<Adapter>>
     class SystemClock
+    class HmacAccessTokens <<HS256 JWT>>
+    class JwtHostTokenVerifier
+    class Argon2idHasher <<node:crypto>>
+    class AesGcmSecretBox <<HKDF-derived keys>>
   }
 }
 
@@ -677,219 +753,277 @@ CustomerApp --> EscaleSDK
 AdminApp --> EscaleSDK
 ChatWidget --> EscaleSDK
 HostAppPages --> EscaleSDK
-EscaleSDK --> Router
-HostAppBackEnd --> Router
-McpClient --> Router
+EscaleSDK --> createRouter
+HostAppBackEnd --> createRouter
+McpClient --> createRouter
 
-' Composition root -> presentation
-Main --> Router
-Main --> JobRunner
-Router --> Middleware
-
-' Presentation
-Middleware --> HealthHandler
-Middleware --> AuthHandler
-Middleware --> StaffHandler
-Middleware --> ConversationHandler
-Middleware --> ActionHandler
-Middleware --> TicketHandler
-Middleware --> AttachmentHandler
-Middleware --> ToolHandler
-Middleware --> AgentProfileHandler
-Middleware --> KnowledgeHandler
-Middleware --> AdminHandler
-Middleware --> PrivacyHandler
-Middleware --> EventStreamHandler
-Middleware --> McpHandler
-Middleware --> ProcedureHandler
-Middleware --> AuthService
-
-' Presentation -> application
-AuthHandler --> AuthService
-AuthHandler --> CustomerIdentityService
-StaffHandler --> StaffService
-ConversationHandler --> AgentService
-ConversationHandler --> ConversationService
-ConversationHandler --> HandoverService
-ActionHandler --> ActionService
-ActionHandler --> AgentService
-TicketHandler --> TicketService
-AttachmentHandler --> AttachmentService
-ToolHandler --> ToolService
-ToolHandler --> DataPolicyService
-ToolHandler --> ToolGateway
-AgentProfileHandler --> AgentProfileService
-AgentProfileHandler --> SimulationService
-ProcedureHandler --> ProcedureService
-KnowledgeHandler --> KnowledgeService
-AdminHandler --> SettingsService
-AdminHandler --> ReportService
-AdminHandler --> InsightService
-AdminHandler --> AuditService
-AdminHandler --> AuthService
-PrivacyHandler --> PrivacyService
-EventStreamHandler --> LiveUpdateService
-McpHandler --> ToolGateway
+' Composition root and presentation
+createApplication --> createRouter
+createApplication --> JobRunner
+createRouter --> AuthService
+createRouter --> McpEndpoint
+createRouter --> agentHandlers
+agentHandlers --> AgentProfileService
+agentHandlers --> SimulationService
+createRouter --> chatHandlers
+chatHandlers --> ActionDecisionService
+chatHandlers --> ConversationService
+chatHandlers --> ActionService
+createRouter --> knowledgeHandlers
+knowledgeHandlers --> KnowledgeService
+createRouter --> publicHandlers
+publicHandlers --> SettingsReader
+publicHandlers --> SettingsService
+publicHandlers --> NotificationService
+publicHandlers --> AttachmentService
+publicHandlers --> CustomerIdentityService
+publicHandlers --> TicketService
+createRouter --> reportHandlers
+reportHandlers --> InsightService
+reportHandlers --> ReportService
+reportHandlers --> ModelRouter
+reportHandlers --> PrivacyService
+reportHandlers --> AuditService
+createRouter --> sessionHandlers
+sessionHandlers --> SettingsReader
+sessionHandlers --> AuthService
+sessionHandlers --> CustomerIdentityService
+sessionHandlers --> StaffService
+createRouter --> settingsHandlers
+settingsHandlers --> SettingsService
+settingsHandlers --> NotificationService
+settingsHandlers --> WebhookService
+settingsHandlers --> ModelRouter
+createRouter --> staffHandlers
+staffHandlers --> AuthService
+staffHandlers --> StaffService
+createRouter --> ticketHandlers
+ticketHandlers --> SettingsReader
+ticketHandlers --> TicketAgentService
+ticketHandlers --> LiveUpdateService
+ticketHandlers --> AttachmentService
+ticketHandlers --> CustomerIdentityService
+ticketHandlers --> TicketService
+ticketHandlers --> AuditService
+createRouter --> toolHandlers
+toolHandlers --> CustomerIdentityService
+toolHandlers --> AuditService
+toolHandlers --> DataPolicyService
+toolHandlers --> ToolGateway
+toolHandlers --> ToolService
 
 ' Application, internal
-AgentService --> AgentRunner
-AgentService --> ConversationService
-AgentService --> ActionService
-AgentService --> TicketService
-AgentRunner --> ContextBuilder
-AgentRunner --> GuardPipeline
-AgentRunner --> ModelRouter
-AgentRunner --> ToolGateway
-ToolGateway o-- ToolPolicy
-ToolGateway --> ActionService
-ToolGateway --> AuditService
-BuiltinConnector --> BuiltinSupportTools
-BuiltinConnector --> BuiltinAdminTools
-BuiltinSupportTools --> TicketService
-BuiltinSupportTools --> HandoverService
-BuiltinSupportTools --> KnowledgeService
-BuiltinSupportTools --> ConversationService
-BuiltinSupportTools --> NotificationService
-BuiltinAdminTools --> ToolService
-BuiltinAdminTools --> AgentProfileService
-BuiltinAdminTools --> SettingsService
-BuiltinAdminTools --> DataPolicyService
-BuiltinAdminTools --> ProcedureService
-BuiltinAdminTools --> KnowledgeService
-BuiltinAdminTools --> TicketService
-BuiltinAdminTools --> ActionService
-BuiltinAdminTools --> StaffService
-BuiltinAdminTools --> ReportService
-BuiltinAdminTools --> InsightService
-HandoverService --> TicketService
-HandoverService --> NotificationService
-ConversationService --> TicketService
-SimulationService --> AgentRunner
-AgentRunner --> ProcedureService
-AgentRunner --> InsightService
-GuardPipeline --> ModelRouter
-ProcedureService --> ModelRouter
-KnowledgeService --> ModelRouter
+McpEndpoint --> ToolGateway
+McpEndpoint --> ActionService
+InsightService --> TicketService
+InsightService --> ReportService
 InsightService --> ModelRouter
-AgentProfileService --> AuditService
-ToolService --> AuditService
-DataPolicyService --> AuditService
-TicketDeadlineService --> TicketService
-TicketService --> AttachmentService
-JobRunner o-- JobHandler
-JobHandler <|.. AgentService
-JobHandler <|.. ActionService
-JobHandler <|.. DataPolicyService
-JobHandler <|.. KnowledgeService
+ReportService --> KnowledgeService
+ActionDecisionService --> ActionService
+ActionDecisionService --> ToolGateway
+ActionDecisionService --> TicketService
+ActionDecisionService --> AuthService
+AgentRunner --> ToolGateway
+AgentRunner --> ContextBuilder
+AgentService --> AgentRunner
+AgentService --> ContextBuilder
+AgentService --> RequestClassifier
+AgentService --> TicketService
+AgentService --> HandoverService
+AgentService --> AttachmentService
+AgentService --> ModelRouter
+ConversationService --> AgentService
+ConversationService --> ToolGateway
+ConversationService --> ActionDecisionService
+ConversationService --> HandoverService
+ConversationService --> TicketService
+ConversationService --> CustomerIdentityService
+ConversationService --> AttachmentService
+AgentProfileService --> SimulationService
+SimulationService --> AgentService
+SimulationService --> ModelRouter
+TicketAgentService --> AgentService
+TicketAgentService --> TicketService
+TicketAgentService --> ActionService
+TicketAgentService --> ActionDecisionService
+TicketAgentService --> ModelRouter
+JobHandler <|.. TicketAgentService
+LiveUpdateService --> TicketService
 JobHandler <|.. NotificationService
 JobHandler <|.. WebhookService
-JobHandler <|.. InsightService
-JobHandler <|.. RetentionService
+JobHandler <|.. AttachmentService
+CustomerIdentityService --> AuthService
+KnowledgeService --> ModelRouter
+JobHandler <|.. KnowledgeService
+SuggestionService --> KnowledgeService
+SuggestionService --> ModelRouter
+PrivacyService --> AttachmentService
 JobHandler <|.. PrivacyService
+RetentionService --> AttachmentService
+JobHandler <|.. RetentionService
+RequestClassifier --> ModelRouter
+HandoverService --> TicketService
+HandoverService --> ModelRouter
+TicketDeadlineService --> TicketService
 JobHandler <|.. TicketDeadlineService
-
-' Policy steps, in order
+TicketService --> AttachmentService
+JobHandler <|.. ActionService
+ToolPolicy <|.. OwnershipPolicy
+ToolPolicy <|.. OutputPolicy
 ToolPolicy <|.. VisibilityPolicy
 ToolPolicy <|.. BindingPolicy
 ToolPolicy <|.. SchemaPolicy
 ToolPolicy <|.. LimitPolicy
+ProcedurePolicy --> RuleEvaluator
 ToolPolicy <|.. ProcedurePolicy
 ToolPolicy <|.. ConfirmationPolicy
-ToolPolicy <|.. OwnershipPolicy
-ToolPolicy <|.. OutputPolicy
-ProcedurePolicy --> RuleEvaluator
+ToolGateway --> ActionService
+ToolGateway o-- ToolPolicy
+JobRunner o-- JobHandler
+BuiltinConnector --> supportTools
+BuiltinConnector --> adminTools
+BuiltinConnector --> draftTools
+AgentRunner --> OutputGuard
+supportTools --> NotificationService
+supportTools --> KnowledgeService
+supportTools --> HandoverService
+supportTools --> TicketService
+adminTools --> InsightService
+adminTools --> ReportService
+adminTools --> ActionDecisionService
+adminTools --> NotificationService
+adminTools --> StaffService
+adminTools --> KnowledgeService
+adminTools --> ModelRouter
+adminTools --> TicketService
+adminTools --> ActionService
+draftTools --> SettingsService
+draftTools --> AgentProfileService
+draftTools --> KnowledgeService
+draftTools --> DataPolicyService
+draftTools --> ToolService
 
-' Domain model (services use the model through their fields and methods)
+' Domain model
+Principal <|-- VisitorPrincipal
+Principal <|-- CustomerPrincipal
+Principal <|-- StaffPrincipal
+Principal <|-- ApiKeyPrincipal
 PendingAction --> PendingActionStatus
 PendingAction --> Principal
-AgentRun --> Principal
-AgentRun --> AgentRunStatus
-Conversation --> Principal
-Conversation --> ConversationStatus
-Conversation *-- Message
-Ticket *-- Message
-Ticket *-- TicketStatus
-Message --> AuthorKind
+ToolDefinition --> ToolSpec
+DataPolicy *-- DataResource
 AgentProfile *-- Procedure
-StaffUser --> Role
-Principal --> Role
+Procedure *-- ProcedureRule
+Conversation --> ConversationStatus
+Conversation --> AgentRunStatus
+Ticket --> TicketStatus
+Ticket *-- TicketMessage
 
 ' Layout: place each service before the ports it uses
-ToolGateway -[hidden]-> ToolConnector
-ToolGateway -[hidden]-> ToolRepository
-ActionService -[hidden]-> PendingActionRepository
-ActionService -[hidden]-> UnitOfWork
-AgentRunner -[hidden]-> AgentRunRepository
-AgentRunner -[hidden]-> LLMProvider
-AgentProfileService -[hidden]-> AgentProfileRepository
-ConversationService -[hidden]-> SecretBox
-DataPolicyService -[hidden]-> SchemaIntrospector
-WebhookService -[hidden]-> WebhookSender
-TicketService -[hidden]-> TicketRepository
-TicketService -[hidden]-> EventPublisher
-KnowledgeService -[hidden]-> SearchIndex
-KnowledgeService -[hidden]-> KnowledgeRepository
+InsightService -[hidden]-> TopicRepository
+InsightService -[hidden]-> TicketRepository
+InsightService -[hidden]-> CounterRepository
+InsightService -[hidden]-> UnitOfWork
+ReportService -[hidden]-> ReportRepository
+SettingsReader -[hidden]-> SettingsRepository
+SettingsService -[hidden]-> EmailDnsChecker
+SettingsService -[hidden]-> FileStorage
+SettingsService -[hidden]-> SecretBox
+ActionDecisionService -[hidden]-> StaffRepository
+ActionDecisionService -[hidden]-> CustomerRepository
+ActionDecisionService -[hidden]-> ApiKeyRepository
+AgentService -[hidden]-> ProfileRepository
+ConversationService -[hidden]-> EventPublisher
+AgentProfileService -[hidden]-> ToolRepository
+AgentProfileService -[hidden]-> KnowledgeRepository
+SimulationService -[hidden]-> SimulationRepository
+TicketAgentService -[hidden]-> JobQueue
 LiveUpdateService -[hidden]-> RealtimeBroker
+NotificationService -[hidden]-> EmailRepository
+NotificationService -[hidden]-> EmailSender
+WebhookService -[hidden]-> WebhookRepository
+WebhookService -[hidden]-> WebhookSender
+AttachmentService -[hidden]-> AttachmentRepository
+AttachmentService -[hidden]-> EncryptedFileStorage
+AttachmentService -[hidden]-> MalwareScanner
+AuthService -[hidden]-> SessionRepository
+AuthService -[hidden]-> OneTimeTokenRepository
 AuthService -[hidden]-> PasswordHasher
 AuthService -[hidden]-> AccessTokens
 CustomerIdentityService -[hidden]-> HostTokenVerifier
 CustomerIdentityService -[hidden]-> CaptchaVerifier
-AttachmentService -[hidden]-> FileStorage
-AttachmentService -[hidden]-> MalwareScanner
-NotificationService -[hidden]-> EmailSender
-ProcedureService -[hidden]-> ProcedureRepository
-SettingsService -[hidden]-> SecretBox
-SettingsService -[hidden]-> DNSResolver
-SettingsService -[hidden]-> OtherRepositories
-AuditService -[hidden]-> AuditLog
-RetentionService -[hidden]-> Clock
 JobRunner -[hidden]-> JobStore
-JobRunner -[hidden]-> JobQueue
-ToolGateway -[hidden]-> PrincipalAssertions
+KnowledgeService -[hidden]-> SearchIndex
+ModelRouter -[hidden]-> LlmConfigRepository
+ModelRouter -[hidden]-> LLMProvider
+PrivacyService -[hidden]-> PrivacyRepository
+RetentionService -[hidden]-> RetentionRepository
+ActionService -[hidden]-> PendingActionRepository
+AuditService -[hidden]-> AuditLog
+DataPolicyService -[hidden]-> ConnectorRepository
+DataPolicyService -[hidden]-> DataPolicyRepository
+DataPolicyService -[hidden]-> SchemaIntrospector
+ToolGateway -[hidden]-> ToolConnector
 
 ' Infrastructure implements the ports
-ToolConnector <|........ HttpConnector
-ToolConnector <|........ DatabaseConnector
-DatabaseConnector --> SqlBuilder
-SchemaIntrospector <|........ PgSchemaIntrospector
-WebhookSender <|........ HttpWebhookSender
-HttpWebhookSender --> EgressGuard
-SqlBuilder ..> DataPolicy
+CaptchaVerifier <|.. HttpCaptchaVerifier
+Clock <|.. SystemClock
+ToolConnector <|.. DatabaseConnector
+ToolConnector <|.. HttpConnector
+PrincipalAssertions <|.. JwtPrincipalAssertions
+SchemaIntrospector <|.. PgSchemaIntrospector
+AccessTokens <|.. HmacAccessTokens
+HostTokenVerifier <|.. JwtHostTokenVerifier
+PasswordHasher <|.. Argon2idHasher
+SecretBox <|.. AesGcmSecretBox
+EmailDnsChecker <|.. DnsEmailChecker
+EmailSender <|.. SmtpEmailSender
+MalwareScanner <|.. ClamAvScanner
+EncryptedFileStorage <|.. EncryptingFileStorage
+FileStorage <|.. LocalFileStorage
+FileStorage <|.. S3FileStorage
+LLMProvider <|.. AnthropicCompatibleProvider
+LLMProvider <|.. FallbackProvider
+LLMProvider <|.. RedactingProvider
+LLMProvider <|.. MeteringProvider
+LLMProvider <|.. OpenAICompatibleProvider
+AuditLog <|.. PgAuditLog
+UnitOfWork <|.. Database
+JobQueue <|.. PgJobQueue
+JobStore <|.. PgJobQueue
+RealtimeBroker <|.. PgNotifyBroker
+EventPublisher <|.. PgOutboxPublisher
+SearchIndex <|.. PgSearchIndex
+WebhookSender <|.. HttpWebhookSender
+SettingsRepository <|.. PgRepositories
+CounterRepository <|.. PgRepositories
+ProfileRepository <|.. PgRepositories
+TopicRepository <|.. PgRepositories
+SimulationRepository <|.. PgRepositories
+AttachmentRepository <|.. PgRepositories
+EmailRepository <|.. PgRepositories
+WebhookRepository <|.. PgRepositories
+StaffRepository <|.. PgRepositories
+CustomerRepository <|.. PgRepositories
+SessionRepository <|.. PgRepositories
+ApiKeyRepository <|.. PgRepositories
+OneTimeTokenRepository <|.. PgRepositories
+KnowledgeRepository <|.. PgRepositories
+LlmConfigRepository <|.. PgRepositories
+PrivacyRepository <|.. PgRepositories
+RetentionRepository <|.. PgRepositories
+ReportRepository <|.. PgRepositories
+TicketRepository <|.. PgRepositories
+ConnectorRepository <|.. PgRepositories
+DataPolicyRepository <|.. PgRepositories
+ToolRepository <|.. PgRepositories
+PendingActionRepository <|.. PgRepositories
+ToolConnector <|.. BuiltinConnector
 HttpConnector --> EgressGuard
-PrincipalAssertions <|........ JwtPrincipalAssertions
-ToolRepository <|........ PgRepositories
-PendingActionRepository <|........ PgRepositories
-AgentRunRepository <|........ PgRepositories
-AgentProfileRepository <|........ PgRepositories
-TicketRepository <|........ PgRepositories
-KnowledgeRepository <|........ PgRepositories
-ProcedureRepository <|........ PgRepositories
-OtherRepositories <|........ PgRepositories
-UnitOfWork <|........ PgUnitOfWork
-EventPublisher <|........ PgOutboxPublisher
-JobQueue <|........ PgJobQueue
-JobStore <|........ PgJobQueue
-SearchIndex <|........ PgSearchIndex
-RealtimeBroker <|........ PgNotifyBroker
-AuditLog <|........ PgAuditLog
-LLMProvider <|........ OpenAICompatibleProvider
-LLMProvider <|........ AnthropicCompatibleProvider
-LLMProvider <|........ FallbackProvider
-LLMProvider <|........ RedactingProvider
-LLMProvider <|........ MeteringProvider
-HostTokenVerifier <|........ JWTHostTokenVerifier
-FileStorage <|........ LocalFileStorage
-FileStorage <|........ S3FileStorage
-FileStorage <|........ EncryptingFileStorage
-MalwareScanner <|........ ClamAVScanner
-EmailSender <|........ SMTPEmailSender
-DNSResolver <|........ NetDNSResolver
-SecretBox <|........ AESGCMSecretBox
-PasswordHasher <|........ Argon2idHasher
-AccessTokens <|........ HMACAccessTokens
-Clock <|........ SystemClock
-CaptchaVerifier <|........ SiteverifyCaptcha
-
+HttpWebhookSender --> EgressGuard
+DatabaseConnector --> SqlBuilder
+SqlBuilder ..> DataPolicy
+PgRepositories --> Database
 legend right
   <b>Color</b>
   <back:#F3E5F5><color:#F3E5F5>MMMM</color></back> Composition root: the only place that knows concrete adapters

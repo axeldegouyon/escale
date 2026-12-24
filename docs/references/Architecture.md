@@ -61,20 +61,20 @@
 
 | Module | Role | Main classes |
 |---|---|---|
-| Platform | Configuration, routing, persistence, jobs, health, secrets, rate limits | `Main`, `Config`, `Router`, `Middleware`, `HealthHandler`, `Migrations`, `UnitOfWork`, `SecretBox`, `SecretReencryption`, `JobQueue`, `JobStore`, `JobRunner`, `JobHandler`, `Clock` |
-| Identity | Staff, customers, visitors, sessions, API keys | `AuthService`, `StaffService`, `CustomerIdentityService`, `AuthHandler`, `StaffHandler`, `StaffUser`, `Principal`, `Role`, `Customer`, `AccessTokens`, `APIKey`, `PasswordHasher`, `HostTokenVerifier`, `CaptchaVerifier` |
+| Platform | Configuration, routing, persistence, jobs, health, secrets, rate limits | `createApplication`, `Config`, `createRouter`, `Contract`, `UnitOfWork`, `SecretBox`, `reencryptSecrets`, `RateLimiter`, `JobQueue`, `JobStore`, `JobRunner`, `JobHandler`, `Clock` |
+| Identity | Staff, customers, visitors, sessions, API keys | `AuthService`, `StaffService`, `CustomerIdentityService`, `Principal`, `Role`, `AccessTokens`, `PasswordHasher`, `HostTokenVerifier`, `CaptchaVerifier` |
 | LLM access | Provider choice, fallback, redaction, budgets | `ModelRouter`, `LLMProvider`, `OpenAICompatibleProvider`, `AnthropicCompatibleProvider`, `FallbackProvider`, `RedactingProvider`, `MeteringProvider` |
-| Tools | Registry, policy pipeline, connectors, confirmations, audit, MCP | `ToolGateway`, `ToolPolicy`, `ProcedurePolicy`, `RuleEvaluator`, `ToolService`, `DataPolicyService`, `ToolHandler`, `ToolDefinition`, `ToolConnector`, `BuiltinConnector`, `BuiltinSupportTools`, `BuiltinAdminTools`, `ClientConnector`, `HttpConnector`, `EgressGuard`, `DatabaseConnector`, `DataPolicy`, `SqlBuilder`, `SchemaIntrospector`, `PrincipalAssertions`, `ActionService`, `ActionHandler`, `PendingAction`, `McpHandler`, `AuditService`, `AuditLog` |
-| Procedures | Playbooks and their choice for a request | `ProcedureService`, `ProcedureHandler`, `Procedure` |
-| Knowledge | Collections, documents, search, suggestions | `KnowledgeService`, `KnowledgeHandler`, `KnowledgeDocument`, `SearchIndex`, `PgSearchIndex` |
-| Agents and chat | Agent loop, profiles, guards, conversations, simulations | `AgentService`, `AgentRunner`, `ContextBuilder`, `GuardPipeline`, `AgentProfileService`, `AgentProfileHandler`, `AgentProfile`, `AgentRun`, `ConversationService`, `ConversationHandler`, `Conversation`, `Message`, `SimulationService` |
-| Tickets | Lifecycle, handover, inbox, deadlines, overdue alerts | `TicketService`, `TicketHandler`, `Ticket`, `TicketStatus`, `AuthorKind`, `HandoverService`, `TicketDeadlineService` |
-| Files | Uploads, encryption, malware scan | `AttachmentService`, `AttachmentHandler`, `Attachment`, `FileStorage`, `LocalFileStorage`, `S3FileStorage`, `EncryptingFileStorage`, `MalwareScanner` |
-| Events, email and webhooks | Reactions to domain events, live updates | `DomainEvent`, `EventPublisher`, `PgOutboxPublisher`, `NotificationService`, `EmailSender`, `DNSResolver`, `RealtimeBroker`, `EventStreamHandler`, `LiveUpdateService`, `WebhookService`, `WebhookSender` |
-| Administration and insights | Settings, reports, topics | `AdminHandler`, `SettingsService`, `ReportService`, `InsightService` |
-| Privacy | Export, erasure, retention | `PrivacyService`, `PrivacyHandler`, `RetentionService` |
-| SDK | Typed calls, chat client, client-tool handlers | `@escale/sdk` |
-| Web template | Customer app, admin app, widget, theme | `CustomerApp`, `AdminApp`, `ChatWidget` |
+| Tools | Registry, policy pipeline, connectors, confirmations, audit, MCP | `ToolGateway`, `ToolPolicy`, `ProcedurePolicy`, `RuleEvaluator`, `ToolService`, `DataPolicyService`, `ToolDefinition`, `ToolConnector`, `BuiltinConnector` (`support-tools.ts`, `admin-tools.ts`, `draft-tools.ts`), `HttpConnector`, `EgressGuard`, `DatabaseConnector`, `DataPolicy`, `SqlBuilder`, `SchemaIntrospector`, `PrincipalAssertions`, `ActionService`, `ActionDecisionService`, `PendingAction`, `McpEndpoint`, `AuditService`, `AuditLog` |
+| Procedures | Playbooks and their choice for a request | `RequestClassifier`, `Procedure`; they are versioned with their agent profile |
+| Knowledge | Collections, documents, search, suggestions | `KnowledgeService`, `SuggestionService`, `KnowledgeDocument`, `SearchIndex`, `PgSearchIndex` |
+| Agents and chat | Agent loop, profiles, guards, conversations, simulations | `AgentService`, `AgentRunner`, `ContextBuilder`, `OutputGuard`, `TicketAgentService`, `AgentProfileService`, `AgentProfile`, `ConversationService`, `Conversation`, `SimulationService` |
+| Tickets | Lifecycle, handover, inbox, deadlines, overdue alerts | `TicketService`, `Ticket`, `TicketStatus`, `AuthorKind`, `HandoverService`, `TicketDeadlineService` |
+| Files | Uploads, encryption, malware scan | `AttachmentService`, `Attachment`, `FileStorage`, `LocalFileStorage`, `S3FileStorage`, `EncryptingFileStorage`, `MalwareScanner` |
+| Events, email and webhooks | Reactions to domain events, live updates | `DomainEvent`, `EventPublisher`, `PgOutboxPublisher`, `NotificationService`, `EmailSender`, `EmailDnsChecker`, `RealtimeBroker`, `LiveUpdateService`, `WebhookService`, `WebhookSender` |
+| Administration and insights | Settings, reports, topics | `SettingsService`, `SettingsReader`, `ReportService`, `InsightService` |
+| Privacy | Export, erasure, retention | `PrivacyService`, `RetentionService` |
+| SDK | Typed calls, chat client, client-tool handlers | `EscaleClient`, `Chat` |
+| Web template | Customer app, admin app, widget, theme | In its own repository, [escale-web-template](https://github.com/axeldegouyon/escale-web-template) |
 
 ### Packages
 
@@ -82,19 +82,21 @@
 |---|---|
 | Node.js | Runs the server from its TypeScript files; also provides cryptography (`node:crypto`) and the test runner (`node:test`) |
 | `hono`, `@hono/node-server` | Router on web-standard `Request` and `Response`, SSE streaming |
-| `ajv` | JSON Schema validation of requests and tool arguments, compiled once per operation |
+| `ajv`, `ajv-formats` | JSON Schema validation of requests and tool arguments, compiled once per operation |
 | `pg`, `kysely` | PostgreSQL driver and typed SQL query builder, without an ORM |
 | `openai`, `@anthropic-ai/sdk` | Official LLM clients with a configurable base URL, one adapter per API family |
 | `@modelcontextprotocol/server` | MCP endpoint, mounted in Hono through its web-standard transport |
 | `undici` | HTTP client of the HTTP connector and the webhooks, with a connection hook for the IP checks |
 | `jose` | Access tokens, host tokens and principal assertions |
 | `nodemailer` | Email over SMTP |
+| `yaml` | Reads the API contract at startup |
 | `aws4fetch` | S3 request signing over `fetch` |
-| `react`, `react-dom`, `vite` | Static single-page apps of the Web template |
+| `react`, `react-dom`, `marked`, `vite` | Static single-page apps of the Web template; `marked` parses the Markdown, which React then renders without any HTML |
 | `openapi-typescript`, `kysely-codegen` | API types from the contract, table types from the migrated database |
 | `typescript` | Type check of every package in CI (`tsc --noEmit`) |
-| `playwright` | End-to-end tests of the Web template, from a separate origin |
-| `pnpm` | Workspace and install-time protections |
+| `playwright`, `@axe-core/playwright` | End-to-end and accessibility tests of the Web template, from a separate origin |
+| `prettier`, `eslint`, `typedoc` | Format, code rules, site of the documentation |
+| `npm` | Workspace and install-time protections (`.npmrc`, checked by `scripts/check-supply-chain.ts`) |
 
 ### Patterns
 
@@ -103,7 +105,7 @@
 | Hexagonal (ports and adapters) | `core/server/src` | Business rules stay independent of PostgreSQL, SMTP, LLMs, files and the host app |
 | Modular monolith | `core/server/src/app` | One process to self-host, with clear module borders |
 | Facade | `ToolGateway`, `AgentService` | One entry for every tool call and one for every agent turn |
-| Chain of Responsibility | `ToolPolicy`, `Middleware`, `GuardPipeline` | Ordered checks, each able to stop a call, a request or an answer |
+| Chain of Responsibility | `ToolPolicy`, middleware of `createRouter`, output guards | Ordered checks, each able to stop a call, a request or an answer |
 | Strategy | `ToolConnector`, `LLMProvider`, `ModelRouter` | How a tool runs and which model answers are chosen at run time from configuration |
 | Builder | `SqlBuilder` | The only code path that builds SQL from a data policy for the host database, so there is one place to test against injection and scope escapes |
 | Interpreter | `RuleEvaluator` | Procedure rules are data evaluated by a closed set of operators, never code |
@@ -114,15 +116,15 @@
 | Unit of Work | `UnitOfWork`, `PgUnitOfWork` | Related writes and their outbox jobs are saved together or not at all |
 | Observer and Transactional Outbox | `EventPublisher`, `NotificationService`, `WebhookService`, `LiveUpdateService` | Events trigger emails, webhooks and live updates from the same transaction, so none is lost |
 | Command | `JobHandler`, `JobRunner` | Resumed runs, emails, embeddings, webhooks, deadlines and retention as queued, retried work |
-| Dependency Injection | `core/server/src/main.ts` | Constructor injection from one composition root, without a container library |
+| Dependency Injection | `core/server/src/composition.ts` | Constructor injection from one composition root, without a container library |
 
 ## Structure
 
 ```
 escale/
   package.json          workspace root: scripts only, no runtime dependencies
-  pnpm-workspace.yaml   workspace and supply-chain settings
-  pnpm-lock.yaml        lockfile, installed with --frozen-lockfile everywhere
+  .npmrc                supply-chain settings
+  package-lock.json     lockfile, installed with `npm ci` everywhere
   .node-version         Node.js version for developers and CI
   .env.example          every environment variable, without secrets
   tsconfig.base.json    TypeScript settings shared by every package
@@ -132,7 +134,8 @@ escale/
   core/                 ESCALE CORE: no user interface
     server/             @escale/server (private): run directly from its .ts files
       Dockerfile        image escale-core
-      src/main.ts       composition root
+      src/composition.ts  composition root
+      src/main.ts       starts and stops the server
       src/cli.ts        operator commands (setup-link)
       src/domain/       entities, value objects, ports (interfaces)
       src/app/          services, one folder per module
@@ -166,18 +169,26 @@ escale/
       test/             test suites, architecture test, cross-principal suite, helpers
     sdk/                @escale/sdk: generated types, chat client, client-tool handlers
   deploy/postgres/      database initialization for Docker Compose
-  template/             ESCALE WEB TEMPLATE: imports @escale/sdk only
-    Dockerfile          image escale-web: static files behind a small web server
-    customer/           customer app: chat first, then tickets
-    admin/              admin app: admin agent chat and review screens
-    widget/             chat widget (script tag and iframe)
-    shared/             chat, streaming renderer, action card, theme, translations
-    e2e/                end-to-end tests, from a separate origin
-  examples/             demo store, headless client, example data policies
+  examples/             demo store, headless client, scripted model, example data policies, load test
+  scripts/              code generated from the contract and the database, supply-chain check
   docs/
     README.md           index of the documentation
     guides/             app use
     references/         Backlog.md, Architecture.md, Database.md
     diagrams/           PlantUML sources (*.puml)
     images/             PNG renders of the diagrams
+```
+
+The Web template is a repository of its own, next to this one:
+
+```
+escale-web-template/
+  Dockerfile            image escale-web: static files behind a small web server
+  server/               that web server: Caddy with only the parts it needs
+  customer/             customer app: chat first, then tickets
+  admin/                admin app: admin agent chat and review screens
+  widget/               chat widget (script tag and iframe)
+  shared/               chat, action card, theme, translations
+  vendor/               @escale/sdk, until npm has it
+  e2e/                  end-to-end tests, from a separate origin
 ```

@@ -1,0 +1,50 @@
+{
+  "name": "escale",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26.0.0",
+    "npm": ">=11.16.0"
+  },
+  "workspaces": [
+    "core/server",
+    "core/sdk",
+    "examples"
+  ],
+  "scripts": {
+    "generate": "node scripts/generate-api.ts",
+    "generate:db": "node scripts/generate-db-types.ts",
+    "build:sdk": "npm run build --workspace @escale/sdk",
+    "lint": "npm run lint:format && npm run lint:code && npm run lint:types && npm run lint:generated",
+    "lint:format": "prettier --check .",
+    "lint:code": "eslint .",
+    "lint:types": "npm run build:sdk && tsc -p core/server && tsc -p core/sdk/tsconfig.test.json && tsc -p scripts && tsc -p examples",
+    "lint:generated": "node scripts/generate-api.ts --check",
+    "format": "prettier --write .",
+    "pretest": "npm run build:sdk",
+    "test": "npm test --workspaces --if-present",
+    "audit": "npm audit --omit=dev --audit-level=high && node scripts/check-supply-chain.ts",
+    "build": "npm run build:sdk && docker build -f core/server/Dockerfile -t escale-core .",
+    "scan:pipeline": "docker run --rm -v \"$PWD:/repo:ro\" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 .github/workflows/ci.yml .github/workflows/release.yml && docker run --rm -v \"$PWD:/repo:ro\" -w /repo hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d hadolint core/server/Dockerfile examples/Dockerfile",
+    "scan:code": "docker run --rm -v \"$PWD:/src:ro\" -w /src semgrep/semgrep:1.189.0@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40 semgrep scan --error --metrics=off --config p/typescript --config p/react --config p/nodejs --config p/security-audit --config p/secrets --config p/dockerfile --config p/github-actions",
+    "scan:image": "docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro -v escale-trivy:/root/.cache aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed escale-core",
+    "test:load": "npm run test:load --workspace @escale/examples",
+    "docs": "typedoc",
+    "test:coverage": "npm run test:coverage --workspace @escale/server"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.12",
+    "@types/nodemailer": "8.0.2",
+    "@types/pg": "8.23.1",
+    "eslint": "10.17.0",
+    "kysely-codegen": "0.20.0",
+    "openapi-typescript": "7.13.0",
+    "prettier": "3.10.3",
+    "typedoc": "0.28.20",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.76.0",
+    "yaml": "2.9.1"
+  }
+}

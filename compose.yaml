@@ -1,0 +1,79 @@
+# Quick start: Escale Core, the Web template and PostgreSQL on one server.
+#   cp .env.example .env        and fill the three required values
+#   docker compose up -d --wait
+#   docker compose exec core node src/cli.ts setup-link
+name: escale
+
+services:
+  database:
+    image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+    environment:
+      POSTGRES_DB: escale
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      ESCALE_DATABASE_PASSWORD: ${ESCALE_DATABASE_PASSWORD:?Set ESCALE_DATABASE_PASSWORD in .env}
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./deploy/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Over TCP: the server that runs the first scripts listens on its socket only
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U escale -d escale']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
+      start_interval: 1s
+    shm_size: 128mb
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+
+  core:
+    image: ghcr.io/axeldegouyon/escale-core:1
+    build:
+      context: .
+      dockerfile: core/server/Dockerfile
+    depends_on:
+      database: { condition: service_healthy }
+    environment:
+      ESCALE_DATABASE_URL: postgres://escale:${ESCALE_DATABASE_PASSWORD}@database:5432/escale
+      ESCALE_MASTER_KEY: ${ESCALE_MASTER_KEY:?Set ESCALE_MASTER_KEY in .env}
+      ESCALE_MASTER_KEY_PREVIOUS: ${ESCALE_MASTER_KEY_PREVIOUS:-}
+      ESCALE_INITIAL_WEB_URL: ${ESCALE_INITIAL_WEB_URL:-http://localhost:8081}
+      ESCALE_TRUSTED_PROXIES: ${ESCALE_TRUSTED_PROXIES:-0}
+      ESCALE_LOG_LEVEL: ${ESCALE_LOG_LEVEL:-info}
+      ESCALE_JOB_CONCURRENCY: ${ESCALE_JOB_CONCURRENCY:-}
+      ESCALE_FILES_DRIVER: ${ESCALE_FILES_DRIVER:-}
+      ESCALE_S3_ENDPOINT: ${ESCALE_S3_ENDPOINT:-}
+      ESCALE_S3_BUCKET: ${ESCALE_S3_BUCKET:-}
+      ESCALE_S3_REGION: ${ESCALE_S3_REGION:-}
+      ESCALE_S3_ACCESS_KEY_ID: ${ESCALE_S3_ACCESS_KEY_ID:-}
+      ESCALE_S3_SECRET_ACCESS_KEY: ${ESCALE_S3_SECRET_ACCESS_KEY:-}
+      ESCALE_CLAMAV_HOST: ${ESCALE_CLAMAV_HOST:-}
+      ESCALE_WEBHOOKS_PRIVATE_NETWORK: ${ESCALE_WEBHOOKS_PRIVATE_NETWORK:-}
+    ports:
+      - ${ESCALE_BIND:-127.0.0.1}:${ESCALE_CORE_PORT:-8080}:8080
+    volumes:
+      - files:/data
+    read_only: true
+    tmpfs: ['/tmp']
+    cap_drop: ['ALL']
+    security_opt: ['no-new-privileges:true']
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  web:
+    image: ghcr.io/axeldegouyon/escale-web:1
+    build: ${ESCALE_WEB_SOURCE:-../escale-web-template}
+    environment:
+      ESCALE_CORE_URL: ${ESCALE_CORE_URL:-http://localhost:8080}
+      ESCALE_WIDGET_ORIGINS: ${ESCALE_WIDGET_ORIGINS:-}
+    ports:
+      - ${ESCALE_BIND:-127.0.0.1}:${ESCALE_WEB_PORT:-8081}:8080
+    read_only: true
+    tmpfs: ['/tmp']
+    cap_drop: ['ALL']
+    security_opt: ['no-new-privileges:true']
+    restart: unless-stopped
+
+volumes:
+  database:
+  files:
