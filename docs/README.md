@@ -14,7 +14,6 @@
 
 | Reference | Content |
 | --- | --- |
-| [Backlog](references/Backlog.md) | What Escale does, and 63 user stories covering the Core and Web template, with acceptance criteria, technical and security notes, priority and dependencies |
 | [Architecture](references/Architecture.md) | Languages and users, actors and how they communicate, trust boundaries and their controls, modules and their classes, packages, patterns, file structure |
 | [Database](references/Database.md) | Data model: tables by module, personal data and its deletion, access rights, conventions and their reasons |
 

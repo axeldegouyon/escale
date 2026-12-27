@@ -1,6 +1,6 @@
 @startuml logical-data-model
 ' Escale: logical data model, with PostgreSQL types; docs/references/Database.md explains it.
-' Each story's migration (core/server/migrations/) creates its tables from this model.
+' The migrations (core/server/migrations/) create their tables from this model.
 ' * marks a mandatory attribute; PK and FK mark keys.
 ' The authorship keys (created_by, updated_by, reviewed_by, approved_by, author_staff_id,
 ' actor_staff_id, actor_api_key_id, requested_by_api_key_id), the staff and API key links of

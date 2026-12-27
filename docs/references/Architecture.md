@@ -177,7 +177,7 @@ escale/
   docs/
     README.md           index of the documentation
     guides/             app use
-    references/         Backlog.md, Architecture.md, Database.md
+    references/         Architecture.md, Database.md
     diagrams/           PlantUML sources (*.puml)
     images/             PNG renders of the diagrams
 ```
